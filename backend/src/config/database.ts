@@ -1,0 +1,63 @@
+import mongoose from 'mongoose';
+import { logger } from '../utils/logger';
+
+/**
+ * Sanitizes error messages to prevent accidental leaking of credentials in connection strings.
+ */
+const sanitizeErrorMessage = (error: unknown): string => {
+  if (error instanceof Error) {
+    return error.message.replace(/(mongodb(?:\+srv)?:\/\/[^:]+:)([^@]+)(@)/gi, '$1***$3');
+  }
+  return typeof error === 'string'
+    ? error.replace(/(mongodb(?:\+srv)?:\/\/[^:]+:)([^@]+)(@)/gi, '$1***$3')
+    : 'Unknown database error';
+};
+
+// Setup connection lifecycle event handlers
+mongoose.connection.on('error', (err) => {
+  logger.error(`❌ MongoDB connection error: ${sanitizeErrorMessage(err)}`);
+});
+
+mongoose.connection.on('disconnected', () => {
+  logger.warn('⚠️ MongoDB disconnected');
+});
+
+mongoose.connection.on('reconnected', () => {
+  logger.info('🔄 MongoDB reconnected successfully');
+});
+
+/**
+ * Connects to MongoDB Atlas using Mongoose.
+ * Fails safely if MONGODB_URI is missing or if connection fails.
+ */
+export const connectDatabase = async (): Promise<void> => {
+  const mongoUri = process.env.MONGODB_URI;
+
+  if (!mongoUri || mongoUri.trim() === '') {
+    logger.error('❌ Configuration error: MONGODB_URI environment variable is missing.');
+    throw new Error('MONGODB_URI is not defined in environment variables');
+  }
+
+  try {
+    logger.info('🔌 Connecting to MongoDB...');
+    await mongoose.connect(mongoUri, {
+      serverSelectionTimeoutMS: 5000,
+    });
+    logger.info('✅ MongoDB connected successfully');
+  } catch (error) {
+    logger.error('❌ MongoDB connection failed');
+    if (process.env.NODE_ENV !== 'production') {
+      logger.debug(`Database connection error details: ${sanitizeErrorMessage(error)}`);
+    }
+    throw error;
+  }
+};
+
+/**
+ * Cleanly disconnects from MongoDB (used during graceful shutdown).
+ */
+export const disconnectDatabase = async (): Promise<void> => {
+  if (mongoose.connection.readyState !== 0) {
+    await mongoose.disconnect();
+  }
+};

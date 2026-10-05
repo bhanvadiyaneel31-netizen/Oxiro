@@ -1,0 +1,108 @@
+import mongoose, { Document, Schema, Types } from 'mongoose';
+
+export type CampaignRecipientStatus =
+  | 'PENDING'
+  | 'EXCLUDED'
+  | 'ELIGIBLE'
+  | 'QUEUED'
+  | 'SENT'
+  | 'FAILED'
+  | 'CANCELLED';
+
+export interface ICampaignRecipient extends Document {
+  _id: Types.ObjectId;
+  tenantId: Types.ObjectId;
+  campaignId: Types.ObjectId;
+  contactId: Types.ObjectId;
+  whatsappNumberId: Types.ObjectId;
+  phone: string;
+  status: CampaignRecipientStatus;
+  reason?: string;
+  reasonCode?: string;
+  queuedAt?: Date;
+  sentAt?: Date;
+  failedAt?: Date;
+  cancelledAt?: Date;
+  outboundJobId?: string;
+  idempotencyKey?: string;
+  providerMessageId?: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const CampaignRecipientSchema = new Schema<ICampaignRecipient>(
+  {
+    tenantId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Tenant',
+      required: [true, 'tenantId is required'],
+      index: true,
+    },
+    campaignId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Campaign',
+      required: [true, 'campaignId is required'],
+      index: true,
+    },
+    contactId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Contact',
+      required: [true, 'contactId is required'],
+      index: true,
+    },
+    whatsappNumberId: {
+      type: Schema.Types.ObjectId,
+      ref: 'WhatsAppNumber',
+      required: [true, 'whatsappNumberId is required'],
+    },
+    phone: {
+      type: String,
+      required: [true, 'Recipient phone number is required'],
+      trim: true,
+    },
+    status: {
+      type: String,
+      enum: [
+        'PENDING',
+        'EXCLUDED',
+        'ELIGIBLE',
+        'QUEUED',
+        'SENT',
+        'FAILED',
+        'CANCELLED',
+      ],
+      default: 'PENDING',
+      required: true,
+      index: true,
+    },
+    reason: { type: String, trim: true },
+    reasonCode: { type: String, trim: true },
+    queuedAt: { type: Date },
+    sentAt: { type: Date },
+    failedAt: { type: Date },
+    cancelledAt: { type: Date },
+    outboundJobId: { type: String, trim: true },
+    idempotencyKey: { type: String, trim: true },
+    providerMessageId: { type: String, trim: true },
+  },
+  {
+    timestamps: true,
+  }
+);
+
+// Unique tenant-scoped recipient mapping: prevents duplicate recipient records for a campaign
+CampaignRecipientSchema.index(
+  { tenantId: 1, campaignId: 1, contactId: 1 },
+  { unique: true }
+);
+
+// Query indexes for pagination and status metrics
+CampaignRecipientSchema.index({ tenantId: 1, campaignId: 1, status: 1 });
+CampaignRecipientSchema.index({ tenantId: 1, contactId: 1, createdAt: -1 });
+CampaignRecipientSchema.index({ tenantId: 1, campaignId: 1, _id: 1 });
+CampaignRecipientSchema.index({ tenantId: 1, idempotencyKey: 1 }, { sparse: true });
+
+export const CampaignRecipient =
+  mongoose.models.CampaignRecipient ||
+  mongoose.model<ICampaignRecipient>('CampaignRecipient', CampaignRecipientSchema);
+export default CampaignRecipient;
