@@ -28,6 +28,10 @@ export interface IConversation extends Document {
   metadata?: IConversationMetadata;
   lastMessageAt?: Date;
   conversationWindowUntil?: Date;
+  lastInboundMessageId?: string;
+  unreadInboundMessageIds?: string[];
+  processedInboundMessageIds?: string[];
+  lastReadAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -118,6 +122,23 @@ const ConversationSchema = new Schema<IConversation>(
     },
     conversationWindowUntil: {
       type: Date,
+    },
+    lastInboundMessageId: {
+      type: String,
+      trim: true,
+      index: true,
+    },
+    unreadInboundMessageIds: {
+      type: [String],
+      default: [],
+    },
+    processedInboundMessageIds: {
+      type: [String],
+      default: [],
+    },
+    lastReadAt: {
+      type: Date,
+      default: null,
     },
   },
   {

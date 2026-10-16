@@ -5,17 +5,29 @@ import helmet from 'helmet';
 import http from 'http';
 import whatsappWebhookRoutes from './routes/whatsapp.webhook';
 import whatsappOutboundRoutes from './routes/whatsapp.outbound';
+import whatsappOnboardingRoutes from './routes/whatsapp.onboarding';
+import whatsappPhoneNumberRoutes from './routes/whatsappPhoneNumber.routes';
 import templateRoutes from './routes/template.routes';
 import campaignRoutes from './routes/campaign.routes';
 import segmentRoutes from './routes/segment.routes';
 import contactRoutes from './routes/contact.routes';
 import inboxRoutes from './routes/inbox.routes';
 import orderRoutes from './routes/order.routes';
+import authRoutes from './routes/auth.routes';
+import { authenticate, requireRole } from './middleware/auth.middleware';
 import { logger } from './utils/logger';
-import { connectDatabase, disconnectDatabase } from './config/database';
+import mongoose from 'mongoose';
+import { connectDatabase, disconnectDatabase, verifyTransactionTopology } from './config/database';
 import { getRedisClient, closeRedis } from './config/redis';
 import { getOutboundQueue, closeOutboundQueue } from './queues/outbound.queue';
 import { getOutboundWorker, closeOutboundWorker } from './workers/outbound.worker';
+import { getCampaignSchedulerQueue, closeCampaignSchedulerQueue } from './queues/campaignScheduler.queue';
+import { getCampaignSchedulerWorker, closeCampaignSchedulerWorker } from './workers/campaignScheduler.worker';
+import { campaignSchedulerService } from './services/campaign/campaignScheduler.service';
+import { whatsappAccountHealthService } from './services/security/whatsappAccountHealth.service';
+import { webhookReconciliationService } from './services/webhook/webhookReconciliation.service';
+import { validateEnvironment } from './config/env';
+import { ensureTemplateIndexes } from './models/Template';
 
 // 1. Initialize environment variables from .env
 dotenv.config();
@@ -27,61 +39,76 @@ const PORT = process.env.PORT || 5001;
 // Helmet sets HTTP security headers to protect against common web vulnerabilities
 app.use(helmet());
 
-// CORS configuration (Permissive in dev, configurable for SaaS frontend in production)
-app.use(
-  cors({
-    origin: '*', // Can be restricted to SaaS frontend URL in production
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'],
-  })
-);
+import { getCorsOptions } from './config/cors';
+export { getCorsOptions };
+
+const corsOptions = getCorsOptions(process.env.NODE_ENV, process.env.FRONTEND_URL);
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
 
 // Body parser: Meta webhooks send application/json payloads
-app.use(express.json({ limit: '10mb' }));
+// Preserve exact rawBody Buffer for cryptographic HMAC-SHA256 signature verification
+app.use(
+  express.json({
+    limit: '10mb',
+    verify: (req: any, _res, buf) => {
+      req.rawBody = buf;
+    },
+  })
+);
 app.use(express.urlencoded({ extended: true }));
 
 // 3. Health check endpoint (for deployment, Docker, or monitoring tools)
-app.get('/health', (_req: Request, res: Response) => {
-  res.status(200).json({
-    status: 'ok',
-    service: 'wababa-whatsapp-webhook',
-    uptime: process.uptime(),
-    timestamp: new Date().toISOString(),
-  });
+app.get('/health', async (_req: Request, res: Response) => {
+  try {
+    const isDbConnected = mongoose.connection.readyState === 1;
+    const metrics = await webhookReconciliationService.getWebhookMetrics();
+    res.status(200).json({
+      status: 'ok',
+      service: 'wababa-whatsapp-webhook',
+      uptime: process.uptime(),
+      timestamp: new Date().toISOString(),
+      database: {
+        connected: isDbConnected,
+      },
+      metrics,
+    });
+  } catch (err: any) {
+    res.status(200).json({
+      status: 'ok',
+      service: 'wababa-whatsapp-webhook',
+      uptime: process.uptime(),
+      timestamp: new Date().toISOString(),
+      database: {
+        connected: mongoose.connection.readyState === 1,
+      },
+      metricsError: err?.message,
+    });
+  }
 });
 
 // 4. Route Mounting
+// Authentication & Identity routes (public signup & login, protected me & api-keys)
+app.use('/api/auth', authRoutes);
+
+// Meta WhatsApp Webhooks
 // GET  /webhooks/whatsapp -> Meta challenge verification
-// POST /webhooks/whatsapp -> Meta message/status events
+// POST /webhooks/whatsapp -> Meta message/status events (verified by X-Hub-Signature-256 HMAC-SHA256)
 app.use('/webhooks/whatsapp', whatsappWebhookRoutes);
 
-// Outbound API routes
-// POST /api/whatsapp/send-text, send-image, send-video, send-audio, send-document, send-template
-app.use('/api/whatsapp', whatsappOutboundRoutes);
-
-// Template Management routes
-// GET /api/templates, GET /api/templates/:id, POST /api/templates, POST /api/templates/sync
-app.use('/api/templates', templateRoutes);
-
-// Campaign & Bulk Messaging routes
-// POST /api/campaigns, GET /api/campaigns, GET /api/campaigns/:id, validate, test, send, pause, resume, cancel, recipients
-app.use('/api/campaigns', campaignRoutes);
-
-// CRM Segmentation routes
-// POST /api/segments, GET /api/segments, GET /api/segments/:id, PUT /api/segments/:id, DELETE /api/segments/:id
-// POST /api/segments/:id/preview, GET /api/segments/:id/contacts
-app.use('/api/segments', segmentRoutes);
-
-// Contact CRM routes
-// GET /api/contacts/duplicates
-app.use('/api/contacts', contactRoutes);
-
-// Team Inbox & Agent Collaboration routes
-// GET /api/inbox/conversations, POST /api/inbox/conversations/:id/send, notes, canned-responses, agents, events
-app.use('/api/inbox', inboxRoutes);
-
-// Orders & Revenue routes
-// POST /api/orders, GET /api/orders, GET /api/orders/:id, etc.
-app.use('/api/orders', orderRoutes);
+// Protected Multi-tenant API routes
+// All routes below require cryptographically verified identity (JWT or API Key)
+// and strictly enforce tenant isolation and role permissions.
+app.use('/api/whatsapp/onboarding', authenticate, requireRole('ADMIN'), whatsappOnboardingRoutes);
+app.use('/api/whatsapp/phone-numbers', authenticate, requireRole('ADMIN'), whatsappPhoneNumberRoutes);
+app.use('/api/whatsapp/templates', authenticate, templateRoutes);
+app.use('/api/whatsapp', authenticate, whatsappOutboundRoutes);
+app.use('/api/templates', authenticate, templateRoutes);
+app.use('/api/campaigns', authenticate, campaignRoutes);
+app.use('/api/segments', authenticate, segmentRoutes);
+app.use('/api/contacts', authenticate, contactRoutes);
+app.use('/api/inbox', authenticate, inboxRoutes);
+app.use('/api/orders', authenticate, orderRoutes);
 
 
 
@@ -108,10 +135,20 @@ let server: http.Server;
 // MongoDB connects BEFORE the HTTP server starts accepting requests
 const startServer = async () => {
   try {
+    // 1. Enforce strict cryptographic secrets and configuration validation
+    validateEnvironment();
+
     await connectDatabase();
+    await verifyTransactionTopology();
+    await ensureTemplateIndexes({ throwOnDisconnected: true, mode: 'validate' });
     getRedisClient();
     getOutboundQueue();
     getOutboundWorker();
+    getCampaignSchedulerQueue();
+    getCampaignSchedulerWorker();
+    campaignSchedulerService.start();
+    whatsappAccountHealthService.startPeriodicSweep();
+    webhookReconciliationService.startPeriodicSweeper(30000);
 
     server = app.listen(PORT, () => {
       logger.info(`🚀 Wababa WhatsApp SaaS Backend running on http://localhost:${PORT}`);
@@ -132,7 +169,7 @@ const startServer = async () => {
       }
     });
   } catch (error) {
-    logger.error('Server startup aborted because MongoDB is unavailable.');
+    logger.error('Server startup aborted due to initialization error:', error);
     process.exit(1);
   }
 };
@@ -147,6 +184,11 @@ const handleShutdown = async (signal: string) => {
     server.close(async () => {
       logger.info('HTTP server closed.');
       try {
+        webhookReconciliationService.stopPeriodicSweeper();
+        whatsappAccountHealthService.stopPeriodicSweep();
+        await campaignSchedulerService.stop();
+        await closeCampaignSchedulerWorker();
+        await closeCampaignSchedulerQueue();
         await closeOutboundWorker();
         await closeOutboundQueue();
         await closeRedis();
@@ -159,6 +201,11 @@ const handleShutdown = async (signal: string) => {
     });
   } else {
     try {
+      webhookReconciliationService.stopPeriodicSweeper();
+      whatsappAccountHealthService.stopPeriodicSweep();
+      await campaignSchedulerService.stop();
+      await closeCampaignSchedulerWorker();
+      await closeCampaignSchedulerQueue();
       await closeOutboundWorker();
       await closeOutboundQueue();
       await closeRedis();
@@ -173,7 +220,11 @@ const handleShutdown = async (signal: string) => {
 process.on('SIGTERM', () => handleShutdown('SIGTERM'));
 process.on('SIGINT', () => handleShutdown('SIGINT'));
 
-startServer();
+// Start server only when run directly and not in test environment
+if (process.env.NODE_ENV !== 'test') {
+  startServer();
+}
 
+export { app, startServer, handleShutdown };
 export default app;
 

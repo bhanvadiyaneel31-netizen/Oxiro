@@ -2,6 +2,7 @@ import mongoose, { Document, Schema, Types } from 'mongoose';
 
 export type ContactStage =
   | 'NEW_LEAD'
+  | 'LEAD'
   | 'CONTACTED'
   | 'DEMO'
   | 'CLIENT'
@@ -99,7 +100,7 @@ const ContactSchema = new Schema<IContact>(
     },
     stage: {
       type: String,
-      enum: ['NEW_LEAD', 'CONTACTED', 'DEMO', 'CLIENT', 'NOT_INTERESTED'],
+      enum: ['NEW_LEAD', 'LEAD', 'CONTACTED', 'DEMO', 'CLIENT', 'NOT_INTERESTED'],
       default: 'NEW_LEAD',
       required: true,
     },
@@ -110,6 +111,11 @@ const ContactSchema = new Schema<IContact>(
     consent: {
       type: ContactConsentSchema,
       required: [true, 'Consent is required for creating a Contact'],
+      default: () => ({
+        source: 'SYSTEM',
+        timestamp: new Date(),
+        proof: 'system_default_consent',
+      }),
     },
     optedOut: {
       type: Boolean,

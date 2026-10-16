@@ -8,19 +8,14 @@ import { logger } from '../utils/logger';
 import { OrderStatus, PaymentStatus, OrderSource } from '../models/Order';
 
 /**
- * Extracts and validates tenantId from request context.
- * Reads: x-tenant-id header → query.tenantId → body.tenantId
+ * Extracts and validates tenantId strictly from authenticated request context.
  */
 function extractTenantId(req: Request): Types.ObjectId {
-  const rawTenantId =
-    (req.headers['x-tenant-id'] as string) ||
-    (req.query.tenantId as string) ||
-    (req.body?.tenantId as string);
-
-  if (!rawTenantId || !Types.ObjectId.isValid(rawTenantId)) {
-    throw new Error('Valid tenantId is required (x-tenant-id header, query param, or body)');
+  const authTenantId = (req as any).tenantId;
+  if (!authTenantId || !Types.ObjectId.isValid(authTenantId)) {
+    throw new Error('Authentication required: verified tenantId not found on request context');
   }
-  return new Types.ObjectId(rawTenantId);
+  return new Types.ObjectId(authTenantId);
 }
 
 /**

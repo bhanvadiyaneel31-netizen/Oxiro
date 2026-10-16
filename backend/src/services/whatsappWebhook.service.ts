@@ -68,8 +68,8 @@ export interface WhatsAppStatus {
 }
 
 export interface WhatsAppChangeValue {
-  messaging_product: string;
-  metadata: WhatsAppMetadata;
+  messaging_product?: string;
+  metadata?: WhatsAppMetadata;
   contacts?: WhatsAppContact[];
   messages?: WhatsAppMessage[];
   statuses?: WhatsAppStatus[];
@@ -94,35 +94,75 @@ export interface WhatsAppWebhookPayload {
 
 /**
  * ============================================================================
- * IDEMPOTENCY STORE (DEVELOPMENT ONLY)
+ * BOUNDED IDEMPOTENCY CACHE (PROCESS-LOCAL OPTIMIZATION)
  * ============================================================================
- * In production Wababa / Oxiro, this will be replaced with Redis (e.g. SETNX with TTL)
- * or MongoDB unique indexes on the message ID to ensure zero duplicates across cluster workers.
+ * Short-term, bounded in-memory cache to quickly filter duplicate webhook deliveries
+ * within the same Node.js worker before hitting the database.
+ *
+ * ARCHITECTURAL NOTICE:
+ * This cache is an in-memory optimization ONLY, NOT the authoritative concurrency guarantee.
+ * Authoritative cross-instance concurrency and idempotency is strictly enforced by
+ * WebhookClaimManager using atomic MongoDB conditional updates with fencing tokens and leases.
+ *
+ * Properties:
+ * - Explicit TTL (default: 10 minutes)
+ * - Maximum capacity (default: 2,000 entries) with LRU/FIFO eviction
+ * - Explicit delete() support so failed processing attempts can be retried immediately
+ * ============================================================================
  */
-class InMemoryIdempotencyStore {
-  private processedIds: Set<string> = new Set();
-  private maxCapacity: number = 5000; // Prevent runaway memory usage in dev
+export class BoundedIdempotencyCache {
+  private cache: Map<string, number> = new Map(); // id -> expiresAt timestamp (ms)
+  private readonly maxCapacity: number;
+  private readonly ttlMs: number;
+
+  constructor(maxCapacity: number = 2000, ttlMs: number = 10 * 60 * 1000) {
+    this.maxCapacity = maxCapacity;
+    this.ttlMs = ttlMs;
+  }
 
   public has(id: string): boolean {
-    return this.processedIds.has(id);
+    const expiresAt = this.cache.get(id);
+    if (!expiresAt) return false;
+    if (Date.now() > expiresAt) {
+      this.cache.delete(id);
+      return false;
+    }
+    return true;
   }
 
   public add(id: string): void {
-    if (this.processedIds.size >= this.maxCapacity) {
-      // Remove oldest entries (FIFO simulation)
-      const firstKey = this.processedIds.values().next().value;
-      if (firstKey) this.processedIds.delete(firstKey);
+    const now = Date.now();
+    // Clean up expired entries if approaching limit
+    if (this.cache.size >= this.maxCapacity) {
+      for (const [key, exp] of this.cache.entries()) {
+        if (now > exp) {
+          this.cache.delete(key);
+        }
+      }
     }
-    this.processedIds.add(id);
+    // Evict oldest if still over capacity
+    if (this.cache.size >= this.maxCapacity) {
+      const oldestKey = this.cache.keys().next().value;
+      if (oldestKey) this.cache.delete(oldestKey);
+    }
+    this.cache.set(id, now + this.ttlMs);
+  }
+
+  public delete(id: string): void {
+    this.cache.delete(id);
   }
 
   public clear(): void {
-    this.processedIds.clear();
+    this.cache.clear();
+  }
+
+  public size(): number {
+    return this.cache.size;
   }
 }
 
-// Development-only singleton instance
-const devIdempotencyStore = new InMemoryIdempotencyStore();
+// Process-local bounded cache optimization
+export const devIdempotencyStore = new BoundedIdempotencyCache();
 
 /**
  * ============================================================================
@@ -167,13 +207,14 @@ export interface ParsedStatusEvent {
 
 import { whatsappWebhookProcessor } from './webhook/whatsappWebhookProcessor';
 import { whatsappStatusProcessor } from './webhook/whatsappStatusProcessor';
+import { templateSyncService } from './templates/templateSync.service';
 
 class FutureEventProcessor {
   /**
    * Dispatches parsed incoming message to MongoDB webhook processor
    */
   public async handleIncomingMessage(event: ParsedMessageEvent): Promise<void> {
-    await whatsappWebhookProcessor.processIncomingMessage(event);
+    await whatsappWebhookProcessor.processIncomingMessage(event, { throwOnInFlight: true });
   }
 
   /**
@@ -245,6 +286,11 @@ export class WhatsAppWebhookService {
         }
 
         for (const change of entry.changes) {
+          if (change.field === 'message_template_status_update') {
+            await templateSyncService.processTemplateStatusWebhook(wabaId, change.value);
+            continue;
+          }
+
           if (change.field !== 'messages') {
             logger.info(`Ignoring non-messages field event: ${change.field}`);
             continue;
@@ -272,14 +318,21 @@ export class WhatsAppWebhookService {
           // -------------------------------------------------------------
           if (Array.isArray(value.messages)) {
             for (const msg of value.messages) {
-              this.processIncomingMessage({
-                wabaId,
-                messagingProduct,
-                displayPhoneNumber,
-                phoneNumberId,
-                contactNameMap,
-                message: msg,
-              });
+              try {
+                await this.processIncomingMessage({
+                  wabaId,
+                  messagingProduct,
+                  displayPhoneNumber,
+                  phoneNumberId,
+                  contactNameMap,
+                  message: msg,
+                });
+              } catch (msgErr: any) {
+                if (msgErr?.retryable || msgErr?.statusCode === 429 || msgErr?.name === 'WebhookRetryableError') {
+                  throw msgErr;
+                }
+                logger.error(`Error processing incoming message ${msg.id}:`, msgErr);
+              }
             }
           }
 
@@ -288,18 +341,25 @@ export class WhatsAppWebhookService {
           // -------------------------------------------------------------
           if (Array.isArray(value.statuses)) {
             for (const status of value.statuses) {
-              this.processMessageStatus({
-                wabaId,
-                messagingProduct,
-                displayPhoneNumber,
-                phoneNumberId,
-                status,
-              });
+              try {
+                await this.processMessageStatus({
+                  wabaId,
+                  messagingProduct,
+                  displayPhoneNumber,
+                  phoneNumberId,
+                  status,
+                });
+              } catch (statusErr) {
+                logger.error(`Error processing status update ${status.id}:`, statusErr);
+              }
             }
           }
         }
       }
-    } catch (error) {
+    } catch (error: any) {
+      if (error?.retryable || error?.statusCode === 429 || error?.name === 'WebhookRetryableError') {
+        throw error;
+      }
       // Safe boundary: NEVER crash the server on unexpected data
       logger.error('Unexpected error while processing WhatsApp webhook payload:', error);
     }
@@ -366,8 +426,13 @@ export class WhatsAppWebhookService {
       rawMessage: message,
     };
 
-    // Forward to future processor
-    await futureEventProcessor.handleIncomingMessage(parsedEvent);
+    // Forward to future processor (evict from bounded cache on error so retries can proceed)
+    try {
+      await futureEventProcessor.handleIncomingMessage(parsedEvent);
+    } catch (msgErr) {
+      devIdempotencyStore.delete(messageId);
+      throw msgErr;
+    }
   }
 
   /**
@@ -416,8 +481,13 @@ export class WhatsAppWebhookService {
       rawStatus: status,
     };
 
-    // Forward to future processor
-    await futureEventProcessor.handleStatusUpdate(parsedStatus);
+    // Forward to future processor (evict from bounded cache on error so retries can proceed)
+    try {
+      await futureEventProcessor.handleStatusUpdate(parsedStatus);
+    } catch (statusErr) {
+      devIdempotencyStore.delete(statusKey);
+      throw statusErr;
+    }
   }
 }
 

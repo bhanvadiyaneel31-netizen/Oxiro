@@ -1,4 +1,4 @@
-import { Types } from 'mongoose';
+import mongoose, { ClientSession, Types } from 'mongoose';
 import {
   WebhookEvent,
   Contact,
@@ -9,10 +9,45 @@ import {
 } from '../../models';
 import { logger } from '../../utils/logger';
 import { tenantResolverService } from './tenantResolver';
+import { webhookClaimManager } from './webhookClaimManager';
+import { inboundLedgerService } from './inboundLedger.service';
 import { ParsedMessageEvent } from '../whatsappWebhook.service';
 import { optOutService } from '../compliance/optOut.service';
 import { assignmentService } from '../inbox/assignment.service';
 import { inboxEventsService } from '../inbox/inboxEvents.service';
+
+export interface WebhookProcessorTestHooks {
+  beforeBusinessWrites?: (claimId: string, messageId: string) => Promise<void>;
+  afterClaimActiveCheck?: (claimId: string, messageId: string) => Promise<void>;
+  beforeConversationUpdate?: (claimId: string, messageId: string) => Promise<void>;
+  afterConversationUpdate?: (claimId: string, messageId: string) => Promise<void>;
+  afterConversationUpdateBeforeLedger?: (claimId: string, messageId: string) => Promise<void>;
+  beforeMessageCreate?: (claimId: string, messageId: string) => Promise<void>;
+  afterMessageCreate?: (claimId: string, messageId: string) => Promise<void>;
+  afterMessageCreateBeforeDownstream?: (claimId: string, messageId: string) => Promise<void>;
+  beforeTransactionCommit?: (claimId: string, messageId: string) => Promise<void>;
+  beforeClaimComplete?: (claimId: string, messageId: string) => Promise<void>;
+}
+
+export class WebhookRetryableError extends Error {
+  public readonly statusCode: number;
+  public readonly retryable = true;
+
+  constructor(message: string, statusCode = 429) {
+    super(message);
+    this.name = 'WebhookRetryableError';
+    this.statusCode = statusCode;
+  }
+}
+
+export interface ProcessIncomingMessageOptions {
+  throwOnInFlight?: boolean;
+  throwOnError?: boolean;
+}
+
+export interface ProcessIncomingMessageResult {
+  status: 'PROCESSED' | 'IN_FLIGHT' | 'ALREADY_PROCESSED' | 'RETRY_EXHAUSTED';
+}
 
 /**
  * ============================================================================
@@ -30,10 +65,19 @@ import { inboxEventsService } from '../inbox/inboxEvents.service';
  * ============================================================================
  */
 export class WhatsAppWebhookProcessor {
+  private testHooks?: WebhookProcessorTestHooks;
+
+  public setTestHooks(hooks?: WebhookProcessorTestHooks): void {
+    this.testHooks = hooks;
+  }
+
   /**
    * Process a parsed incoming WhatsApp message event
    */
-  public async processIncomingMessage(event: ParsedMessageEvent): Promise<void> {
+  public async processIncomingMessage(
+    event: ParsedMessageEvent,
+    options?: ProcessIncomingMessageOptions
+  ): Promise<ProcessIncomingMessageResult | void> {
     const {
       messageId,
       senderWaId,
@@ -55,42 +99,92 @@ export class WhatsAppWebhookProcessor {
     logger.info(`📩 Incoming WhatsApp message from ${senderWaId}: "${textBody ?? messageType}" (ID: ${messageId})`);
 
     // ------------------------------------------------------------------------
-    // 1. WEBHOOK EVENT & IDEMPOTENCY CHECK
+    // 1. DURABLE ATOMIC CLAIM ACQUISITION (CROSS-INSTANCE IDEMPOTENCY)
     // ------------------------------------------------------------------------
-    let webhookEvent = await WebhookEvent.findOne({
+    const claimResult = await webhookClaimManager.acquireClaim({
       provider: 'WHATSAPP',
       providerEventId: messageId,
+      eventType: messageType || 'messages',
+      payload: rawMessage,
     });
 
-    if (webhookEvent) {
-      logger.info(`🔁 [Idempotency] WebhookEvent with providerEventId "${messageId}" already exists. Skipping duplicate.`);
+    if (claimResult.status !== 'CLAIMED') {
+      if (claimResult.status === 'ALREADY_PROCESSED') {
+        logger.info(`🔁 [Idempotency] Message ${messageId} was already processed. Skipping duplicate delivery.`);
+        return { status: 'ALREADY_PROCESSED' };
+      } else if (claimResult.status === 'RETRY_EXHAUSTED') {
+        logger.warn(`⛔ [Terminal] Message ${messageId} has reached terminal retry limit. Dropping duplicate.`);
+        return { status: 'RETRY_EXHAUSTED' };
+      } else {
+        logger.info(`⏳ [Concurrency] Message ${messageId} is currently being processed by another worker.`);
+        if (options?.throwOnInFlight) {
+          throw new WebhookRetryableError(`Message ${messageId} is currently in-flight by another worker`, 429);
+        }
+        return { status: 'IN_FLIGHT' };
+      }
+    }
+
+    const { claimId, event: webhookEvent } = claimResult;
+
+    // ------------------------------------------------------------------------
+    // 1.1 DURABLE INBOUND IDEMPOTENCY LEDGER CLAIM ACQUISITION
+    // ------------------------------------------------------------------------
+    const ledgerClaim = await inboundLedgerService.acquireLedgerClaim({
+      provider: 'WHATSAPP',
+      providerMessageId: messageId,
+      claimId,
+    });
+
+    if (ledgerClaim.status === 'ALREADY_COMPLETED') {
+      logger.info(`🔁 [InboundLedger] Message ${messageId} is already COMPLETED in ledger. Completing claim with zero duplicate side effects.`);
+      await webhookClaimManager.completeClaim(webhookEvent._id, claimId, { tenantId: ledgerClaim.ledger.tenantId });
       return;
     }
 
-    try {
-      webhookEvent = await WebhookEvent.create({
-        provider: 'WHATSAPP',
-        eventType: messageType || 'messages',
-        providerEventId: messageId,
-        payload: rawMessage,
-        processed: false,
-      });
-    } catch (createErr: unknown) {
-      // Handle MongoDB unique index duplicate key error (code 11000) for concurrent delivery
-      if (
-        typeof createErr === 'object' &&
-        createErr !== null &&
-        'code' in createErr &&
-        (createErr as { code: number }).code === 11000
-      ) {
-        logger.info(`🔁 [Idempotency] Duplicate WebhookEvent detected during insert: ${messageId}. Skipping duplicate.`);
-        return;
+    if (ledgerClaim.status === 'IN_FLIGHT') {
+      logger.info(`⏳ [InboundLedger] Message ${messageId} is currently being processed by another worker. Releasing webhook event claim.`);
+      await webhookClaimManager.releaseClaim(webhookEvent._id, claimId);
+      if (options?.throwOnInFlight) {
+        throw new WebhookRetryableError(`Inbound ledger for message ${messageId} is currently in-flight`, 429);
       }
-      logger.error(`Failed to record WebhookEvent for message ${messageId}:`, createErr);
-      throw createErr;
+      return { status: 'IN_FLIGHT' };
     }
 
+    const ledger = ledgerClaim.ledger;
+
+    // Distinguish recovery state:
+    // If message document already exists in DB:
+    const existingMessageDoc = await Message.findOne({ 'provider.messageId': messageId });
+    if (existingMessageDoc) {
+      ledger.conversationUpdated = true;
+      ledger.messageCreated = true;
+
+      // If downstream was also completed (or ledger is completed), complete claim cleanly
+      if (ledger.downstreamCompleted || ledger.status === 'COMPLETED') {
+        logger.info(`🔁 [Idempotency] Message with provider.messageId "${messageId}" already exists and all downstream effects completed. Completing claim.`);
+        await inboundLedgerService.markCompleted(messageId, claimId, existingMessageDoc.tenantId);
+        await webhookClaimManager.completeClaim(webhookEvent._id, claimId, { tenantId: existingMessageDoc.tenantId });
+        return;
+      }
+    }
+
+    let session: ClientSession | undefined;
+
     try {
+      if (this.testHooks?.beforeBusinessWrites) {
+        await this.testHooks.beforeBusinessWrites(claimId, messageId);
+      }
+
+      // Guard: Stale worker pre-check before any business writes
+      if (!(await webhookClaimManager.isClaimActive(webhookEvent._id, claimId))) {
+        logger.warn(`⚠️ [WebhookProcessor] Stale worker detected: lease expired or claim lost for message ${messageId} (claimId: ${claimId}). Aborting before business writes.`);
+        return;
+      }
+
+      if (this.testHooks?.afterClaimActiveCheck) {
+        await this.testHooks.afterClaimActiveCheck(claimId, messageId);
+      }
+
       // ----------------------------------------------------------------------
       // 2. TENANT RESOLUTION
       // ----------------------------------------------------------------------
@@ -106,20 +200,70 @@ export class WhatsAppWebhookProcessor {
 
       const { tenantId, whatsappNumberId } = tenantContext;
 
-      // Update WebhookEvent with resolved tenantId
-      webhookEvent.tenantId = tenantId;
-      await webhookEvent.save();
+      // Update WebhookEvent with resolved tenantId (fenced with claimId)
+      await WebhookEvent.updateOne(
+        { _id: webhookEvent._id, claimId, status: 'PROCESSING' },
+        { $set: { tenantId } }
+      );
 
-      // Parse timestamp (Meta sends Unix seconds as a string)
-      const parsedTimestampMs = timestamp
-        ? !isNaN(Number(timestamp)) && Number(timestamp) < 1e11
-          ? Number(timestamp) * 1000
-          : Number(timestamp)
-        : Date.now();
+      // Parse timestamp explicitly (Meta sends Unix seconds as a string)
+      // Requirements:
+      // - Handle missing, invalid, delayed, and equal-precision provider timestamps explicitly.
+      // - Do not replace an invalid timestamp with the current time and then treat it as reliable provider evidence.
+      let isProviderTimestampValid = false;
+      let parsedTimestampMs: number;
+      const numTimestamp = Number(timestamp);
+      const nowMs = Date.now();
+      const webhookReceiptMs = webhookEvent.createdAt ? new Date(webhookEvent.createdAt).getTime() : nowMs;
+
+      if (timestamp && !isNaN(numTimestamp) && numTimestamp > 0) {
+        parsedTimestampMs = numTimestamp < 1e11 ? numTimestamp * 1000 : numTimestamp;
+        // Verify realistic range: after 2020-01-01 and not future by more than 24 hours
+        if (parsedTimestampMs >= 1577836800000 && parsedTimestampMs <= nowMs + 86400 * 1000) {
+          isProviderTimestampValid = true;
+        } else {
+          // Unrealistic timestamp; fallback to durable webhook receipt time
+          parsedTimestampMs = webhookReceiptMs;
+        }
+      } else {
+        // Missing, NaN, or non-positive timestamp; use durable webhook receipt time
+        parsedTimestampMs = webhookReceiptMs;
+      }
       const messageDate = new Date(parsedTimestampMs);
 
       // Meta 24-hour customer service conversation window
       const conversationWindowUntil = new Date(messageDate.getTime() + 24 * 60 * 60 * 1000);
+
+      // ----------------------------------------------------------------------
+      // TRANSACTION INITIALIZATION (MANDATORY IN PRODUCTION)
+      // ----------------------------------------------------------------------
+      const canTransact = await inboundLedgerService.supportsTransactions();
+      if (canTransact) {
+        try {
+          session = await mongoose.startSession();
+          session.startTransaction();
+        } catch (startErr: any) {
+          logger.error(
+            `❌ [WebhookProcessor] Transaction initialization failed (${startErr?.message}). Rejecting without fallback.`
+          );
+          inboundLedgerService.resetTopologyCache();
+          if (session) {
+            await session.endSession().catch(() => {});
+            session = undefined;
+          }
+          throw new WebhookRetryableError(
+            `Transaction initialization failed: ${startErr?.message}`,
+            500
+          );
+        }
+      } else {
+        if (process.env.NODE_ENV === 'production' || process.env.ENFORCE_TRANSACTIONS === 'true') {
+          throw new Error('Production requires MongoDB replica set with multi-document transaction support.');
+        }
+        logger.warn(
+          '⚠️ [WebhookProcessor] Standalone MongoDB topology: multi-document transactions unavailable. Relying on document-level atomic guards.'
+        );
+      }
 
       // ----------------------------------------------------------------------
       // 3. CONTACT FIND OR CREATE & COMPLIANCE EVALUATION
@@ -127,10 +271,14 @@ export class WhatsAppWebhookProcessor {
       const optOutResult = optOutService.detectOptOut(textBody);
       const reOptInResult = optOutService.detectReOptIn(textBody);
 
-      let contact = await Contact.findOne({
-        tenantId,
-        phone: senderWaId,
-      });
+      let contact = await Contact.findOne(
+        {
+          tenantId,
+          phone: senderWaId,
+        },
+        null,
+        session ? { session } : {}
+      );
 
       if (contact) {
         const updates: Record<string, unknown> = {
@@ -172,8 +320,6 @@ export class WhatsAppWebhookProcessor {
           updates.reOptInSource = 'INBOUND_WHATSAPP_MESSAGE';
           updates.reOptInProof = messageId;
           updates.reOptInDirective = reOptInResult.directive;
-          // IMPORTANT: Do NOT erase historical optOutAt, optOutSource, optOutProof
-          // IMPORTANT: Do NOT automatically set marketingConsent = true
           consentHistoryPush = {
             type: 'RE_OPT_IN',
             source: 'INBOUND_WHATSAPP_MESSAGE',
@@ -184,31 +330,36 @@ export class WhatsAppWebhookProcessor {
             newOptedOutState: false,
           };
           logger.info(`🟢 [Compliance] Inbound explicit re-opt-in detected (${reOptInResult.directive}) for contact ${contact.phone}`);
-        } else {
-          // 3. Normal conversation message ("Hello", "Yes", "start the order", etc.)
-          // CRITICAL COMPLIANCE RULE:
-          // A customer sending a normal message does NOT revoke an opt-out.
-          // contact.optedOut remains true if it was already opted out.
         }
 
-        const mongoUpdate: Record<string, unknown> = { $set: updates };
         if (consentHistoryPush) {
-          mongoUpdate.$push = { consentHistory: consentHistoryPush };
+          // Durable idempotency: Only push consent history if proof (messageId) is not already recorded
+          await Contact.updateOne(
+            { _id: contact._id, 'consentHistory.proof': { $ne: messageId } },
+            { $push: { consentHistory: consentHistoryPush } },
+            session ? { session } : {}
+          );
         }
 
-        contact = await Contact.findByIdAndUpdate(
-          contact._id,
-          mongoUpdate,
-          { returnDocument: 'after' }
+        const updatedContact = await Contact.findOneAndUpdate(
+          {
+            _id: contact._id,
+            $or: [
+              { lastInboundAt: { $lte: messageDate } },
+              { lastInboundAt: { $exists: false } },
+              { lastInboundAt: null },
+            ],
+          },
+          { $set: updates },
+          { returnDocument: 'after', ...(session ? { session } : {}) }
         );
+        if (updatedContact) {
+          contact = updatedContact;
+        } else {
+          contact = await Contact.findById(contact._id, null, session ? { session } : {});
+        }
         logger.info(`👤 Contact found: ${contact?.phone} (ID: ${contact?._id})`);
       } else {
-        /**
-         * Consent Handling:
-         * We do NOT fabricate marketing consent.
-         * The contact is created because the customer initiated inbound communication.
-         * Marketing, utility, and authentication consent are kept strictly false.
-         */
         const initialConsentHistory = [];
         if (optOutResult.isOptOut) {
           initialConsentHistory.push({
@@ -232,41 +383,56 @@ export class WhatsAppWebhookProcessor {
           });
         }
 
-        contact = await Contact.create({
-          tenantId,
-          phone: senderWaId,
-          name: senderProfileName,
-          stage: 'NEW_LEAD',
-          tags: ['whatsapp_inbound'],
-          consent: {
-            source: 'INBOUND_WHATSAPP_MESSAGE',
-            timestamp: messageDate,
-            proof: `Inbound Meta message ID: ${messageId}`,
-          },
-          optedOut: optOutResult.isOptOut,
-          optOutAt: optOutResult.isOptOut ? messageDate : undefined,
-          optedOutAt: optOutResult.isOptOut ? messageDate : undefined,
-          optOutSource: optOutResult.isOptOut ? 'INBOUND_WHATSAPP_MESSAGE' : undefined,
-          optOutProof: optOutResult.isOptOut ? messageId : undefined,
-          reOptInAt: reOptInResult.isReOptIn ? messageDate : undefined,
-          reOptInSource: reOptInResult.isReOptIn ? 'INBOUND_WHATSAPP_MESSAGE' : undefined,
-          reOptInProof: reOptInResult.isReOptIn ? messageId : undefined,
-          reOptInDirective: reOptInResult.isReOptIn ? reOptInResult.directive : undefined,
-          consentHistory: initialConsentHistory,
-          marketingConsent: false,
-          utilityConsent: false,
-          authenticationConsent: false,
-          lastInboundAt: messageDate,
-          lastOutboundAt: undefined,
-          conversationWindowUntil,
-          lastActivityAt: messageDate,
-        });
+        try {
+          const newContact = new Contact({
+            tenantId,
+            phone: senderWaId,
+            name: senderProfileName,
+            stage: 'NEW_LEAD',
+            tags: ['whatsapp_inbound'],
+            consent: {
+              source: 'INBOUND_WHATSAPP_MESSAGE',
+              timestamp: messageDate,
+              proof: `Inbound Meta message ID: ${messageId}`,
+            },
+            optedOut: optOutResult.isOptOut,
+            optOutAt: optOutResult.isOptOut ? messageDate : undefined,
+            optedOutAt: optOutResult.isOptOut ? messageDate : undefined,
+            optOutSource: optOutResult.isOptOut ? 'INBOUND_WHATSAPP_MESSAGE' : undefined,
+            optOutProof: optOutResult.isOptOut ? messageId : undefined,
+            reOptInAt: reOptInResult.isReOptIn ? messageDate : undefined,
+            reOptInSource: reOptInResult.isReOptIn ? 'INBOUND_WHATSAPP_MESSAGE' : undefined,
+            reOptInProof: reOptInResult.isReOptIn ? messageId : undefined,
+            reOptInDirective: reOptInResult.isReOptIn ? reOptInResult.directive : undefined,
+            consentHistory: initialConsentHistory,
+            marketingConsent: false,
+            utilityConsent: false,
+            authenticationConsent: false,
+            lastInboundAt: messageDate,
+            lastOutboundAt: undefined,
+            conversationWindowUntil,
+            lastActivityAt: messageDate,
+          });
+          await newContact.save(session ? { session } : {});
+          contact = newContact;
+        } catch (contactErr: any) {
+          if (contactErr?.code === 11000) {
+            contact = await Contact.findOne(
+              { tenantId, phone: senderWaId },
+              null,
+              session ? { session } : {}
+            );
+          } else {
+            throw contactErr;
+          }
+        }
+
         if (optOutResult.isOptOut) {
-          logger.info(`🛑 [Compliance] New contact initiated with opt-out instruction (${optOutResult.keyword}): ${contact.phone}`);
+          logger.info(`🛑 [Compliance] New contact initiated with opt-out instruction (${optOutResult.keyword}): ${contact?.phone}`);
         } else if (reOptInResult.isReOptIn) {
-          logger.info(`🟢 [Compliance] New contact initiated with re-opt-in directive (${reOptInResult.directive}): ${contact.phone}`);
+          logger.info(`🟢 [Compliance] New contact initiated with re-opt-in directive (${reOptInResult.directive}): ${contact?.phone}`);
         } else {
-          logger.info(`👤 Contact created: ${contact.phone} (ID: ${contact._id})`);
+          logger.info(`👤 Contact created: ${contact?.phone} (ID: ${contact?._id})`);
         }
       }
 
@@ -274,198 +440,576 @@ export class WhatsAppWebhookProcessor {
         throw new Error(`Failed to resolve or create Contact for sender: ${senderWaId}`);
       }
 
-      // ----------------------------------------------------------------------
-      // 4. CONVERSATION FIND OR CREATE & INBOX ASSIGNMENT
-      // ----------------------------------------------------------------------
-      let conversation = await Conversation.findOne({
-        tenantId,
-        contactId: contact._id,
-        whatsappNumberId,
-      });
+      // FENCING: Record Contact updated with claimId check
+      const contactRecorded = await inboundLedgerService.recordContactUpdated(
+        messageId,
+        claimId,
+        contact._id,
+        session
+      );
+      if (!contactRecorded) {
+        logger.warn(`⚠️ [WebhookProcessor] Fencing: Stale worker lost claim for message ${messageId} at recordContactUpdated. Aborting.`);
+        if (session && session.inTransaction()) {
+          await session.abortTransaction();
+        }
+        if (session) {
+          await session.endSession();
+          session = undefined;
+        }
+        return;
+      }
+      ledger.contactUpdated = true;
 
-      if (conversation) {
-        conversation = await Conversation.findByIdAndUpdate(
-          conversation._id,
-          {
-            $set: {
-              lastMessageAt: messageDate,
-              conversationWindowUntil,
-              status: 'OPEN',
-              ...(conversation.firstInboundAt ? {} : { firstInboundAt: messageDate }),
-            },
-            $inc: { unreadCount: 1 },
-          },
-          { returnDocument: 'after' }
-        );
-        logger.info(`💬 Conversation found: ID ${conversation?._id}`);
-      } else {
-        conversation = await Conversation.create({
+      if (this.testHooks?.beforeConversationUpdate) {
+        await this.testHooks.beforeConversationUpdate(claimId, messageId);
+      }
+
+      // Guard: Check claim validity before Conversation update
+      if (!(await webhookClaimManager.isClaimActive(webhookEvent._id, claimId))) {
+        logger.warn(`⚠️ [WebhookProcessor] Stale worker detected: lease expired or claim lost for message ${messageId} before conversation update.`);
+        if (session && session.inTransaction()) {
+          await session.abortTransaction();
+        }
+        if (session) {
+          await session.endSession();
+          session = undefined;
+        }
+        return;
+      }
+
+      // ----------------------------------------------------------------------
+      // 4. CONVERSATION FIND OR CREATE (DURABLY IDEMPOTENT UNREAD COUNT)
+      // ----------------------------------------------------------------------
+      let conversation = await Conversation.findOne(
+        {
           tenantId,
           contactId: contact._id,
           whatsappNumberId,
-          status: 'OPEN',
-          lastMessageAt: messageDate,
-          conversationWindowUntil,
-          unreadCount: 1,
-          firstInboundAt: messageDate,
-        });
-        logger.info(`💬 Conversation created: ID ${conversation._id}`);
+        },
+        null,
+        session ? { session } : {}
+      );
+
+      if (conversation) {
+        // Secondary guard against duplicate replay:
+        // Even if evicted from unreadInboundMessageIds ring buffer (>500 items),
+        // check if message is already recorded in Message collection for this tenant and provider messageId!
+        const existingMessageRecord = await Message.findOne(
+          { tenantId, 'provider.messageId': messageId },
+          { _id: 1, createdAt: 1 },
+          session ? { session } : {}
+        );
+
+        if (existingMessageRecord) {
+          logger.info(`💬 [ConversationGuard] Message ${messageId} already exists in Message collection. Skipping duplicate unreadCount increment.`);
+          ledger.conversationUpdated = true;
+          ledger.messageCreated = true;
+        }
+
+        // Atomic guard: ONLY increment unreadCount if ledger indicates conversation was not yet updated for this message!
+        if (!ledger.conversationUpdated) {
+          const isAlreadyRead = Boolean(
+            conversation.lastReadAt && messageDate <= conversation.lastReadAt
+          );
+
+          if (isAlreadyRead) {
+            // Message was sent prior to or at conversation mark-as-read / reply timestamp.
+            // Do NOT increment unreadCount; update conversation metadata and record in ring buffer.
+            const updatedConv = await Conversation.findOneAndUpdate(
+              {
+                _id: conversation._id,
+                processedInboundMessageIds: { $ne: messageId },
+              },
+              {
+                $set: {
+                  lastMessageAt: messageDate,
+                  conversationWindowUntil,
+                  status: 'OPEN',
+                  lastInboundMessageId: messageId,
+                },
+                $push: {
+                  processedInboundMessageIds: {
+                    $each: [messageId],
+                    $slice: -100,
+                  },
+                },
+              },
+              { returnDocument: 'after', ...(session ? { session } : {}) }
+            );
+
+            if (updatedConv) {
+              conversation = updatedConv;
+            } else {
+              const existingConv = await Conversation.findById(
+                conversation._id,
+                null,
+                session ? { session } : {}
+              );
+              if (existingConv) conversation = existingConv;
+            }
+          } else {
+            // ATOMIC SINGLE-DOCUMENT GUARD: Must include unreadInboundMessageIds and processedInboundMessageIds.
+            // Bounded with $slice: -500 to guarantee defensible O(1) memory and document size bounds.
+            const updatedConv = await Conversation.findOneAndUpdate(
+              {
+                _id: conversation._id,
+                unreadInboundMessageIds: { $ne: messageId },
+                processedInboundMessageIds: { $ne: messageId },
+              },
+              {
+                $set: {
+                  lastMessageAt: messageDate,
+                  conversationWindowUntil,
+                  status: 'OPEN',
+                  lastInboundMessageId: messageId,
+                  ...(conversation.firstInboundAt ? {} : { firstInboundAt: messageDate }),
+                },
+                $inc: { unreadCount: 1 },
+                $push: {
+                  unreadInboundMessageIds: {
+                    $each: [messageId],
+                    $slice: -500,
+                  },
+                  processedInboundMessageIds: {
+                    $each: [messageId],
+                    $slice: -100,
+                  },
+                },
+              },
+              { returnDocument: 'after', ...(session ? { session } : {}) }
+            );
+
+            if (updatedConv) {
+              conversation = updatedConv;
+              logger.info(`💬 Conversation unreadCount incremented for ID ${conversation._id}`);
+            } else {
+              logger.info(
+                `💬 [ConversationGuard] Conversation ${conversation._id} already has message ${messageId} in processedInboundMessageIds. Skipping unreadCount increment.`
+              );
+              const existingConv = await Conversation.findById(
+                conversation._id,
+                null,
+                session ? { session } : {}
+              );
+              if (existingConv) conversation = existingConv;
+            }
+          }
+
+          if (this.testHooks?.afterConversationUpdateBeforeLedger) {
+            await this.testHooks.afterConversationUpdateBeforeLedger(claimId, messageId);
+          }
+
+          // FENCING: Record Conversation updated with claimId check
+          const convRecorded = await inboundLedgerService.recordConversationUpdated(
+            messageId,
+            claimId,
+            conversation._id,
+            session
+          );
+          if (!convRecorded) {
+            logger.warn(
+              `⚠️ [WebhookProcessor] Fencing: Stale worker lost claim for message ${messageId} at recordConversationUpdated. Aborting.`
+            );
+            if (session && session.inTransaction()) {
+              await session.abortTransaction();
+            }
+            if (session) {
+              await session.endSession();
+              session = undefined;
+            }
+            return;
+          }
+          ledger.conversationUpdated = true;
+        } else {
+          logger.info(`💬 [InboundLedger] Conversation ${conversation._id} already updated for message ${messageId}. Skipping duplicate unreadCount increment.`);
+        }
+      } else {
+        try {
+          const newConv = new Conversation({
+            tenantId,
+            contactId: contact._id,
+            whatsappNumberId,
+            status: 'OPEN',
+            lastMessageAt: messageDate,
+            conversationWindowUntil,
+            unreadCount: 1,
+            unreadInboundMessageIds: [messageId],
+            firstInboundAt: messageDate,
+            lastInboundMessageId: messageId,
+            processedInboundMessageIds: [messageId],
+          });
+          await newConv.save(session ? { session } : {});
+          conversation = newConv;
+          logger.info(`💬 Conversation created: ID ${conversation._id}`);
+
+          if (this.testHooks?.afterConversationUpdateBeforeLedger) {
+            await this.testHooks.afterConversationUpdateBeforeLedger(claimId, messageId);
+          }
+
+          const convRecorded = await inboundLedgerService.recordConversationUpdated(
+            messageId,
+            claimId,
+            conversation._id,
+            session
+          );
+          if (!convRecorded) {
+            logger.warn(
+              `⚠️ [WebhookProcessor] Fencing: Stale worker lost claim for message ${messageId} at recordConversationUpdated (create). Aborting.`
+            );
+            if (session && session.inTransaction()) {
+              await session.abortTransaction();
+            }
+            if (session) {
+              await session.endSession();
+              session = undefined;
+            }
+            return;
+          }
+          ledger.conversationUpdated = true;
+        } catch (convErr: any) {
+          if (convErr?.code === 11000) {
+            conversation = await Conversation.findOne(
+              {
+                tenantId,
+                contactId: contact._id,
+                whatsappNumberId,
+              },
+              null,
+              session ? { session } : {}
+            );
+            if (conversation && !ledger.conversationUpdated) {
+              const isAlreadyRead = Boolean(
+                conversation.lastReadAt && messageDate <= conversation.lastReadAt
+              );
+
+              if (isAlreadyRead) {
+                const updatedConv = await Conversation.findOneAndUpdate(
+                  {
+                    _id: conversation._id,
+                    processedInboundMessageIds: { $ne: messageId },
+                  },
+                  {
+                    $set: {
+                      lastMessageAt: messageDate,
+                      conversationWindowUntil,
+                      status: 'OPEN',
+                      lastInboundMessageId: messageId,
+                    },
+                    $push: {
+                      processedInboundMessageIds: {
+                        $each: [messageId],
+                        $slice: -100,
+                      },
+                    },
+                  },
+                  { returnDocument: 'after', ...(session ? { session } : {}) }
+                );
+                if (updatedConv) conversation = updatedConv;
+              } else {
+                const updatedConv = await Conversation.findOneAndUpdate(
+                  {
+                    _id: conversation._id,
+                    unreadInboundMessageIds: { $ne: messageId },
+                    processedInboundMessageIds: { $ne: messageId },
+                  },
+                  {
+                    $set: {
+                      lastMessageAt: messageDate,
+                      conversationWindowUntil,
+                      status: 'OPEN',
+                      lastInboundMessageId: messageId,
+                    },
+                    $inc: { unreadCount: 1 },
+                    $push: {
+                      unreadInboundMessageIds: {
+                        $each: [messageId],
+                        $slice: -500,
+                      },
+                      processedInboundMessageIds: {
+                        $each: [messageId],
+                        $slice: -100,
+                      },
+                    },
+                  },
+                  { returnDocument: 'after', ...(session ? { session } : {}) }
+                );
+                if (updatedConv) conversation = updatedConv;
+              }
+
+              const convRecorded = await inboundLedgerService.recordConversationUpdated(
+                messageId,
+                claimId,
+                conversation._id,
+                session
+              );
+              if (!convRecorded) {
+                if (session && session.inTransaction()) {
+                  await session.abortTransaction();
+                }
+                if (session) {
+                  await session.endSession();
+                  session = undefined;
+                }
+                return;
+              }
+              ledger.conversationUpdated = true;
+            }
+          } else {
+            throw convErr;
+          }
+        }
       }
 
       if (!conversation) {
         throw new Error(`Failed to resolve or create Conversation for contact: ${contact._id}`);
       }
 
-      // Automatic Inbound Assignment Engine Evaluation
-      try {
-        await assignmentService.assignInboundConversation(tenantId, conversation._id, contact._id);
-      } catch (assignError) {
-        logger.error('Assignment engine error on inbound message:', assignError);
+      if (this.testHooks?.afterConversationUpdate) {
+        await this.testHooks.afterConversationUpdate(claimId, messageId);
       }
 
       // ----------------------------------------------------------------------
       // 5. MESSAGE STORE (IDEMPOTENT & MULTI-TYPE)
       // ----------------------------------------------------------------------
-      const existingMessage = await Message.findOne({
-        tenantId,
-        'provider.messageId': messageId,
-      });
+      const upperType = messageType?.toUpperCase();
+      const normalizedType: MessageType =
+        upperType === 'TEXT'
+          ? 'TEXT'
+          : upperType === 'IMAGE'
+          ? 'IMAGE'
+          : upperType === 'VIDEO'
+          ? 'VIDEO'
+          : upperType === 'AUDIO'
+          ? 'AUDIO'
+          : upperType === 'DOCUMENT'
+          ? 'DOCUMENT'
+          : upperType === 'LOCATION'
+          ? 'LOCATION'
+          : upperType === 'CONTACT' || upperType === 'CONTACTS'
+          ? 'CONTACT'
+          : upperType === 'STICKER'
+          ? 'STICKER'
+          : upperType === 'INTERACTIVE'
+          ? 'INTERACTIVE'
+          : 'UNKNOWN';
 
-      if (existingMessage) {
-        logger.info(`🔁 [Idempotency] Message with provider.messageId "${messageId}" already exists. Skipping duplicate.`);
-      } else {
-        // Map message type cleanly to our MessageType enum
-        const upperType = messageType?.toUpperCase();
-        const normalizedType: MessageType =
-          upperType === 'TEXT'
-            ? 'TEXT'
-            : upperType === 'IMAGE'
-            ? 'IMAGE'
-            : upperType === 'VIDEO'
-            ? 'VIDEO'
-            : upperType === 'AUDIO'
-            ? 'AUDIO'
-            : upperType === 'DOCUMENT'
-            ? 'DOCUMENT'
-            : upperType === 'LOCATION'
-            ? 'LOCATION'
-            : upperType === 'CONTACT' || upperType === 'CONTACTS'
-            ? 'CONTACT'
-            : upperType === 'STICKER'
-            ? 'STICKER'
-            : upperType === 'INTERACTIVE'
-            ? 'INTERACTIVE'
-            : 'UNKNOWN';
+      const content: IMessageContent = {};
 
-        const content: IMessageContent = {};
+      switch (normalizedType) {
+        case 'TEXT':
+          if (textBody !== undefined) content.text = textBody;
+          break;
 
-        switch (normalizedType) {
-          case 'TEXT':
-            if (textBody !== undefined) content.text = textBody;
-            break;
-
-          case 'IMAGE': {
-            const img = rawMessage.image;
-            if (img) {
-              content.media = {
-                mediaId: img.id,
-                mimeType: img.mime_type,
-                sha256: img.sha256,
-              };
-              if (img.caption) content.caption = img.caption;
-            }
-            break;
+        case 'IMAGE': {
+          const img = rawMessage.image;
+          if (img) {
+            content.media = {
+              mediaId: img.id,
+              mimeType: img.mime_type,
+              sha256: img.sha256,
+            };
+            if (img.caption) content.caption = img.caption;
           }
-
-          case 'AUDIO': {
-            const aud = rawMessage.audio;
-            if (aud) {
-              content.media = {
-                mediaId: aud.id,
-                mimeType: aud.mime_type,
-                sha256: aud.sha256,
-              };
-            }
-            break;
-          }
-
-          case 'VIDEO': {
-            const vid = rawMessage.video;
-            if (vid) {
-              content.media = {
-                mediaId: vid.id,
-                mimeType: vid.mime_type,
-                sha256: vid.sha256,
-              };
-              if (vid.caption) content.caption = vid.caption;
-            }
-            break;
-          }
-
-          case 'DOCUMENT': {
-            const doc = rawMessage.document;
-            if (doc) {
-              content.media = {
-                mediaId: doc.id,
-                mimeType: doc.mime_type,
-                filename: doc.filename,
-                sha256: doc.sha256,
-              };
-              if (doc.caption) content.caption = doc.caption;
-            }
-            break;
-          }
-
-          case 'LOCATION': {
-            const loc = rawMessage.location;
-            if (loc) {
-              const lat = typeof loc.latitude === 'number' ? loc.latitude : Number(loc.latitude);
-              const lng = typeof loc.longitude === 'number' ? loc.longitude : Number(loc.longitude);
-              if (Number.isFinite(lat) && Number.isFinite(lng)) {
-                content.location = {
-                  latitude: lat,
-                  longitude: lng,
-                  ...(loc.name ? { name: loc.name } : {}),
-                  ...(loc.address ? { address: loc.address } : {}),
-                };
-              } else {
-                logger.warn(`Invalid or non-finite coordinates in location message: lat=${loc.latitude}, lng=${loc.longitude}`);
-              }
-            }
-            break;
-          }
-
-          case 'CONTACT': {
-            if (Array.isArray(rawMessage.contacts)) {
-              content.contacts = rawMessage.contacts;
-            } else if (rawMessage.contacts) {
-              content.contacts = [rawMessage.contacts];
-            }
-            break;
-          }
-
-          default:
-            if (textBody !== undefined) content.text = textBody;
-            break;
+          break;
         }
 
-        const messageDoc = await Message.create({
-          tenantId,
-          conversationId: conversation._id,
-          contactId: contact._id,
-          whatsappNumberId,
-          direction: 'INBOUND',
-          type: normalizedType,
-          content,
-          provider: {
-            messageId,
-            status: 'received',
-            timestamp: messageDate,
-          },
-        });
-        logger.info(`📝 Message stored: ID ${messageDoc._id} (Meta ID: ${messageId}, Type: ${normalizedType})`);
+        case 'AUDIO': {
+          const aud = rawMessage.audio;
+          if (aud) {
+            content.media = {
+              mediaId: aud.id,
+              mimeType: aud.mime_type,
+              sha256: aud.sha256,
+            };
+          }
+          break;
+        }
 
-        // Emit realtime message event to tenant
+        case 'VIDEO': {
+          const vid = rawMessage.video;
+          if (vid) {
+            content.media = {
+              mediaId: vid.id,
+              mimeType: vid.mime_type,
+              sha256: vid.sha256,
+            };
+            if (vid.caption) content.caption = vid.caption;
+          }
+          break;
+        }
+
+        case 'DOCUMENT': {
+          const doc = rawMessage.document;
+          if (doc) {
+            content.media = {
+              mediaId: doc.id,
+              mimeType: doc.mime_type,
+              filename: doc.filename,
+              sha256: doc.sha256,
+            };
+            if (doc.caption) content.caption = doc.caption;
+          }
+          break;
+        }
+
+        case 'LOCATION': {
+          const loc = rawMessage.location;
+          if (loc) {
+            const lat = typeof loc.latitude === 'number' ? loc.latitude : Number(loc.latitude);
+            const lng = typeof loc.longitude === 'number' ? loc.longitude : Number(loc.longitude);
+            if (Number.isFinite(lat) && Number.isFinite(lng)) {
+              content.location = {
+                latitude: lat,
+                longitude: lng,
+                ...(loc.name ? { name: loc.name } : {}),
+                ...(loc.address ? { address: loc.address } : {}),
+              };
+            } else {
+              logger.warn(`Invalid or non-finite coordinates in location message: lat=${loc.latitude}, lng=${loc.longitude}`);
+            }
+          }
+          break;
+        }
+
+        case 'CONTACT': {
+          if (Array.isArray(rawMessage.contacts)) {
+            content.contacts = rawMessage.contacts;
+          } else if (rawMessage.contacts) {
+            content.contacts = [rawMessage.contacts];
+          }
+          break;
+        }
+
+        default:
+          if (textBody !== undefined) content.text = textBody;
+          break;
+      }
+
+      if (this.testHooks?.beforeMessageCreate) {
+        await this.testHooks.beforeMessageCreate(claimId, messageId);
+      }
+
+      // Guard: Verify active claim before Message write
+      if (!(await webhookClaimManager.isClaimActive(webhookEvent._id, claimId))) {
+        logger.warn(`⚠️ [WebhookProcessor] Stale worker detected: lease expired or claim lost for message ${messageId} before message creation. Aborting.`);
+        if (session && session.inTransaction()) {
+          await session.abortTransaction();
+        }
+        if (session) {
+          await session.endSession();
+          session = undefined;
+        }
+        return;
+      }
+
+      let messageDoc = await Message.findOne(
+        {
+          tenantId,
+          'provider.messageId': messageId,
+        },
+        null,
+        session ? { session } : {}
+      );
+
+      let isNewlyCreated = false;
+
+      if (!messageDoc) {
+        try {
+          const newMsg = new Message({
+            tenantId,
+            conversationId: conversation._id,
+            contactId: contact._id,
+            whatsappNumberId,
+            direction: 'INBOUND',
+            type: normalizedType,
+            content,
+            provider: {
+              messageId,
+              status: 'received',
+              timestamp: messageDate,
+            },
+          });
+          await newMsg.save(session ? { session } : {});
+          messageDoc = newMsg;
+          isNewlyCreated = true;
+          logger.info(`📝 Message stored: ID ${messageDoc._id} (Meta ID: ${messageId}, Type: ${normalizedType})`);
+        } catch (createMsgErr: any) {
+          if (createMsgErr?.code === 11000) {
+            logger.info(`🔁 [Idempotency] Duplicate message insert prevented by unique index for Meta ID: ${messageId}`);
+            messageDoc = await Message.findOne(
+              { 'provider.messageId': messageId },
+              null,
+              session ? { session } : {}
+            );
+          } else {
+            throw createMsgErr;
+          }
+        }
+      } else {
+        logger.info(`📝 [Idempotency] Message already stored: ID ${messageDoc._id} (Meta ID: ${messageId})`);
+      }
+
+      if (messageDoc) {
+        const msgRecorded = await inboundLedgerService.recordMessageCreated(
+          messageId,
+          claimId,
+          {
+            messageDocId: messageDoc._id,
+            conversationId: conversation._id,
+            contactId: contact._id,
+          },
+          session
+        );
+        if (!msgRecorded) {
+          logger.warn(
+            `⚠️ [WebhookProcessor] Fencing: Stale worker lost claim for message ${messageId} at recordMessageCreated. Aborting.`
+          );
+          if (session && session.inTransaction()) {
+            await session.abortTransaction();
+          }
+          if (session) {
+            await session.endSession();
+            session = undefined;
+          }
+          return;
+        }
+        ledger.messageCreated = true;
+      }
+
+      if (this.testHooks?.afterMessageCreate) {
+        await this.testHooks.afterMessageCreate(claimId, messageId);
+      }
+
+      // ----------------------------------------------------------------------
+      // COMMIT DATABASE TRANSACTION BEFORE DOWNSTREAM EFFECTS
+      // SSE and external side effects MUST execute only post-commit.
+      // ----------------------------------------------------------------------
+      if (this.testHooks?.beforeTransactionCommit) {
+        await this.testHooks.beforeTransactionCommit(claimId, messageId);
+      }
+
+      if (session && session.inTransaction()) {
+        await session.commitTransaction();
+      }
+      if (session) {
+        await session.endSession();
+        session = undefined;
+      }
+
+      if (this.testHooks?.afterMessageCreateBeforeDownstream) {
+        await this.testHooks.afterMessageCreateBeforeDownstream(claimId, messageId);
+      }
+
+      // Trigger assignment and emit realtime SSE events if newly created OR if recovering from incomplete downstream
+      if ((isNewlyCreated || !ledger.downstreamCompleted) && messageDoc) {
+        // Automatic Inbound Assignment Engine Evaluation
+        try {
+          await assignmentService.assignInboundConversation(tenantId, conversation._id, contact._id);
+        } catch (assignError) {
+          logger.error('Assignment engine error on inbound message:', assignError);
+        }
+
+        // Emit realtime message event to tenant (strictly post-commit)
         inboxEventsService.emitToTenant(tenantId, 'message.received', {
           conversationId: String(conversation._id),
           messageId: String(messageDoc._id),
@@ -477,34 +1021,64 @@ export class WhatsAppWebhookProcessor {
           unreadCount: conversation.unreadCount,
           lastMessageAt: conversation.lastMessageAt,
         });
+
+        const downstreamRecorded = await inboundLedgerService.recordDownstreamCompleted(messageId, claimId);
+        if (!downstreamRecorded) {
+          logger.warn(`⚠️ [WebhookProcessor] Fencing: Stale worker lost claim for message ${messageId} at recordDownstreamCompleted. Aborting.`);
+          return;
+        }
+        ledger.downstreamCompleted = true;
+      }
+
+      if (this.testHooks?.beforeClaimComplete) {
+        await this.testHooks.beforeClaimComplete(claimId, messageId);
       }
 
       // ----------------------------------------------------------------------
-      // 6. MARK WEBHOOK EVENT PROCESSED
+      // 6. ATOMIC CLAIM & LEDGER COMPLETION (FENCED WITH claimId)
       // ----------------------------------------------------------------------
-      await WebhookEvent.findByIdAndUpdate(webhookEvent._id, {
-        $set: {
-          processed: true,
-          processedAt: new Date(),
-          error: undefined,
-        },
-      });
+      const markCompletedResult = await inboundLedgerService.markCompleted(messageId, claimId, tenantId);
+      if (!markCompletedResult) {
+        logger.warn(`⚠️ [WebhookProcessor] Fencing: Stale worker lost claim for message ${messageId} at markCompleted. Aborting.`);
+        return;
+      }
+      await webhookClaimManager.completeClaim(webhookEvent._id, claimId, { tenantId });
       logger.info(`✅ Webhook event processed: ${messageId}`);
     } catch (processingError) {
+      if (session && session.inTransaction()) {
+        try {
+          await session.abortTransaction();
+        } catch (abortErr) {
+          logger.error('Failed to abort transaction:', abortErr);
+        }
+      }
+      if (session) {
+        try {
+          await session.endSession();
+        } catch (endErr) {
+          logger.error('Failed to end session:', endErr);
+        }
+        session = undefined;
+      }
+
       const errorMessage =
         processingError instanceof Error ? processingError.message : String(processingError);
       logger.error(`❌ Webhook processing failed for message ${messageId}:`, errorMessage);
 
-      // Record error state in WebhookEvent
-      if (webhookEvent?._id) {
-        await WebhookEvent.findByIdAndUpdate(webhookEvent._id, {
-          $set: {
-            processed: false,
-            error: errorMessage,
-          },
-        }).catch((err) => {
+      // Record error state in InboundMessageLedger & WebhookEvent with fenced failClaim
+      if (messageId && claimId) {
+        await inboundLedgerService.markFailed(messageId, claimId, errorMessage).catch((err) => {
+          logger.error('Failed to update InboundMessageLedger error status:', err);
+        });
+      }
+      if (webhookEvent?._id && claimId) {
+        await webhookClaimManager.failClaim(webhookEvent._id, claimId, errorMessage).catch((err) => {
           logger.error('Failed to update WebhookEvent error status:', err);
         });
+      }
+
+      if (options?.throwOnError) {
+        throw processingError;
       }
     }
   }

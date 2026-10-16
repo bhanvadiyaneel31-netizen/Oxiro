@@ -15,3 +15,5 @@ export * from './CannedResponse';
 
 export * from './Order';
 export * from './OrderCounter';
+export * from './User';
+export * from './InboundMessageLedger';

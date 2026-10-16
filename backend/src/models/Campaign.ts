@@ -65,6 +65,8 @@ export interface ICampaignCounters {
   excluded: number;
   queued: number;
   sent: number;
+  delivered?: number;
+  read?: number;
   failed: number;
   cancelled: number;
 }
@@ -79,6 +81,13 @@ export interface ICampaignAuditEvent {
   timestamp: Date;
   details?: Record<string, unknown>;
   performedBy?: string;
+}
+
+export interface ICampaignDispatchLease {
+  leaseId: string;
+  workerId?: string;
+  leasedAt: Date;
+  expiresAt: Date;
 }
 
 export interface ICampaign extends Document {
@@ -114,9 +123,12 @@ export interface ICampaign extends Document {
   excludedCount?: number;
   queuedCount?: number;
   sentCount?: number;
+  deliveredCount?: number;
+  readCount?: number;
   failedCount?: number;
   cancelledCount?: number;
   auditTrail: ICampaignAuditEvent[];
+  dispatchLease?: ICampaignDispatchLease;
   createdBy?: string;
   updatedBy?: string;
   createdAt: Date;
@@ -194,6 +206,8 @@ const CampaignCountersSchema = new Schema<ICampaignCounters>(
     excluded: { type: Number, default: 0 },
     queued: { type: Number, default: 0 },
     sent: { type: Number, default: 0 },
+    delivered: { type: Number, default: 0 },
+    read: { type: Number, default: 0 },
     failed: { type: Number, default: 0 },
     cancelled: { type: Number, default: 0 },
   },
@@ -214,6 +228,16 @@ const CampaignAuditEventSchema = new Schema<ICampaignAuditEvent>(
     timestamp: { type: Date, default: Date.now },
     details: { type: Schema.Types.Mixed },
     performedBy: { type: String, trim: true },
+  },
+  { _id: false }
+);
+
+const CampaignDispatchLeaseSchema = new Schema<ICampaignDispatchLease>(
+  {
+    leaseId: { type: String, required: true },
+    workerId: { type: String },
+    leasedAt: { type: Date, required: true },
+    expiresAt: { type: Date, required: true },
   },
   { _id: false }
 );
@@ -328,6 +352,8 @@ const CampaignSchema = new Schema<ICampaign>(
         excluded: 0,
         queued: 0,
         sent: 0,
+        delivered: 0,
+        read: 0,
         failed: 0,
         cancelled: 0,
       }),
@@ -337,11 +363,17 @@ const CampaignSchema = new Schema<ICampaign>(
     excludedCount: { type: Number, default: 0 },
     queuedCount: { type: Number, default: 0 },
     sentCount: { type: Number, default: 0 },
+    deliveredCount: { type: Number, default: 0 },
+    readCount: { type: Number, default: 0 },
     failedCount: { type: Number, default: 0 },
     cancelledCount: { type: Number, default: 0 },
     auditTrail: {
       type: [CampaignAuditEventSchema],
       default: [],
+    },
+    dispatchLease: {
+      type: CampaignDispatchLeaseSchema,
+      default: undefined,
     },
     createdBy: { type: String, trim: true },
     updatedBy: { type: String, trim: true },
@@ -359,6 +391,7 @@ CampaignSchema.index({ tenantId: 1, createdAt: -1 });
 CampaignSchema.index({ tenantId: 1, 'schedule.scheduledAt': 1 });
 CampaignSchema.index({ status: 1, 'schedule.scheduledAt': 1 });
 CampaignSchema.index({ status: 1, graceUntil: 1 });
+CampaignSchema.index({ status: 1, 'dispatchLease.expiresAt': 1 });
 
 export const Campaign =
   mongoose.models.Campaign || mongoose.model<ICampaign>('Campaign', CampaignSchema);

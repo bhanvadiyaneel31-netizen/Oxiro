@@ -4,6 +4,7 @@ import path from 'path';
 
 // Load .env
 dotenv.config({ path: path.resolve(__dirname, '.env') });
+process.env.OXIRO_OUTBOUND_QUEUE_NAME = process.env.OXIRO_OUTBOUND_QUEUE_NAME || 'oxiro-outbound-test';
 
 import {
   Tenant,

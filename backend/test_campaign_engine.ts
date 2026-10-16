@@ -1,6 +1,7 @@
 import mongoose, { Types } from 'mongoose';
 import dotenv from 'dotenv';
 dotenv.config();
+process.env.OXIRO_OUTBOUND_QUEUE_NAME = process.env.OXIRO_OUTBOUND_QUEUE_NAME || 'oxiro-outbound-test';
 
 import { connectDatabase, disconnectDatabase } from './src/config/database';
 import { getRedisClient, closeRedis } from './src/config/redis';

@@ -7,16 +7,11 @@ import { logger } from '../utils/logger';
  * Resolves the authenticated tenant ID from request context.
  */
 function resolveTenantId(req: Request): string {
-  const tenantId =
-    (req as any).tenantId ||
-    req.headers['x-tenant-id'] ||
-    req.query.tenantId ||
-    (req.body && req.body.tenantId);
-
-  if (!tenantId) {
-    throw new Error('Tenant context required');
+  const authTenantId = (req as any).tenantId;
+  if (!authTenantId) {
+    throw new Error('Authentication required: verified tenantId not found on request context');
   }
-  return String(tenantId);
+  return String(authTenantId);
 }
 
 /**

@@ -50,23 +50,25 @@ export const verifyWebhook = (req: Request, res: Response): void => {
 
 /**
  * Handles incoming WhatsApp webhook events (POST /webhooks/whatsapp)
- * Meta requires a 200 OK response quickly to prevent duplicate delivery retries.
+ * Awaits durable acceptance and MongoDB persistence before acknowledging to Meta.
  */
 export const handleWebhook = async (req: Request, res: Response): Promise<void> => {
   try {
-    // 1. Immediately acknowledge receipt to Meta to prevent timeout/retries
-    res.status(200).send('EVENT_RECEIVED');
+    // 1. Await durable acceptance and persistence in MongoDB before acknowledging to Meta.
+    // Meta has a 20-second timeout; local persistence takes <50ms.
+    // If the process crashes or database write fails, returning 500 ensures Meta will retry.
+    await whatsappWebhookService.processWebhookPayload(req.body);
 
-    // 2. Process payload asynchronously in the service layer
-    // This ensures Meta gets a sub-second response while processing continues
-    whatsappWebhookService.processWebhookPayload(req.body).catch((err) => {
-      logger.error('Asynchronous error during webhook payload processing:', err);
-    });
-  } catch (error) {
-    // Even in case of controller errors, log safely
+    // 2. Respond with HTTP 200 OK after events have been durably accepted
+    res.status(200).send('EVENT_RECEIVED');
+  } catch (error: any) {
     logger.error('Error in handleWebhook controller:', error);
     if (!res.headersSent) {
-      res.status(200).send('EVENT_RECEIVED');
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : 500;
+      res.status(statusCode).json({
+        error: error?.message || 'Internal Server Error during webhook processing',
+        retryable: Boolean(error?.retryable),
+      });
     }
   }
 };

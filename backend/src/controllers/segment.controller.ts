@@ -7,16 +7,12 @@ import { logger } from '../utils/logger';
  * Extracts and strictly validates tenantId from request context (headers, query, or body).
  */
 function extractTenantId(req: Request): Types.ObjectId {
-  const rawTenantId =
-    (req.headers['x-tenant-id'] as string) ||
-    (req.query.tenantId as string) ||
-    (req.body?.tenantId as string);
-
-  if (!rawTenantId || !Types.ObjectId.isValid(rawTenantId)) {
-    throw new Error('Valid tenantId is required as a header (x-tenant-id), query parameter, or in request body');
+  const authTenantId = (req as any).tenantId;
+  if (!authTenantId || !Types.ObjectId.isValid(authTenantId)) {
+    throw new Error('Authentication required: verified tenantId not found on request context');
   }
 
-  return new Types.ObjectId(rawTenantId);
+  return new Types.ObjectId(authTenantId);
 }
 
 /**

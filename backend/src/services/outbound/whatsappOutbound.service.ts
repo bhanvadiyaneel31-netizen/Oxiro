@@ -32,6 +32,7 @@ export interface SendTextMessageOptions {
   rateLimitOptions?: OutboundRateLimitOptions;
   source?: 'HUMAN_AGENT' | 'BOT' | 'AUTOMATION' | 'SYSTEM' | string;
   agentId?: string | Types.ObjectId;
+  campaignId?: string | Types.ObjectId;
 }
 
 export interface SendMediaMessageOptions {
@@ -47,6 +48,7 @@ export interface SendMediaMessageOptions {
   rateLimitOptions?: OutboundRateLimitOptions;
   source?: 'HUMAN_AGENT' | 'BOT' | 'AUTOMATION' | 'SYSTEM' | string;
   agentId?: string | Types.ObjectId;
+  campaignId?: string | Types.ObjectId;
 }
 
 export interface SendTemplateMessageOptions {
@@ -62,6 +64,7 @@ export interface SendTemplateMessageOptions {
   rateLimitOptions?: OutboundRateLimitOptions;
   source?: 'HUMAN_AGENT' | 'BOT' | 'AUTOMATION' | 'SYSTEM' | string;
   agentId?: string | Types.ObjectId;
+  campaignId?: string | Types.ObjectId;
 }
 
 export interface SendTextMessageResponse {
@@ -136,11 +139,31 @@ export class WhatsAppOutboundService {
       throw new Error(`WhatsAppAccount not found for WhatsAppNumber ${whatsappNumberId}`);
     }
 
+    // Invariant: If WhatsAppAccount is disconnected or requires reconnection, fail fast immediately
+    if (whatsappAccount.status === 'DISCONNECTED' || whatsappAccount.health?.reconnectionRequired) {
+      const reason =
+        whatsappAccount.health?.reconnectionReason ||
+        'WhatsApp account is disconnected or requires reconnection. Outbound messaging suspended.';
+      logger.warn('[Outbound] Blocked send: WhatsApp account requires reconnection', {
+        tenantId: String(tenantObjectId),
+        whatsappAccountId: String(whatsappAccount._id),
+        wabaId: whatsappAccount.wabaId,
+        status: whatsappAccount.status,
+        reconnectionReason: reason,
+      });
+      throw new Error(`WhatsApp account requires reconnection: ${reason}`);
+    }
+
     // Read accessToken strictly from the internal tenant-scoped WhatsAppAccount (with dev fallback)
-    const accessToken = whatsappAccount.accessToken || process.env.WHATSAPP_ACCESS_TOKEN;
+    let accessToken = whatsappAccount.getDecryptedAccessToken() || process.env.WHATSAPP_ACCESS_TOKEN;
     if (!accessToken || accessToken.trim() === '') {
-      logger.error(`[Outbound] Missing accessToken for tenant: ${tenantId}, number: ${whatsappNumberId}`);
-      throw new Error('WhatsApp access token is not configured for this account. Please configure it in your account settings or environment.');
+      // In explicit mock outbound mode, allow a safe simulated token without credentials
+      if (process.env.WHATSAPP_MOCK_OUTBOUND === 'true') {
+        accessToken = 'mock_outbound_simulated_token';
+      } else {
+        logger.error(`[Outbound] Missing accessToken for tenant: ${tenantId}, number: ${whatsappNumberId}`);
+        throw new Error('WhatsApp access token is not configured for this account. Please configure it in your account settings or environment.');
+      }
     }
 
     const now = new Date();
@@ -322,6 +345,7 @@ export class WhatsAppOutboundService {
       conversationId: conversation._id,
       contactId: contact._id,
       whatsappNumberId: numberObjectId,
+      campaignId: options.campaignId ? new Types.ObjectId(String(options.campaignId)) : undefined,
       direction: 'OUTBOUND',
       type: 'TEXT',
       content: {
@@ -514,6 +538,7 @@ export class WhatsAppOutboundService {
       conversationId: conversation._id,
       contactId: contact._id,
       whatsappNumberId: numberObjectId,
+      campaignId: options.campaignId ? new Types.ObjectId(String(options.campaignId)) : undefined,
       direction: 'OUTBOUND',
       type,
       content,
@@ -748,6 +773,7 @@ export class WhatsAppOutboundService {
       conversationId: conversation._id,
       contactId: contact._id,
       whatsappNumberId: numberObjectId,
+      campaignId: options.campaignId ? new Types.ObjectId(String(options.campaignId)) : undefined,
       direction: 'OUTBOUND',
       type: 'TEMPLATE',
       content: {

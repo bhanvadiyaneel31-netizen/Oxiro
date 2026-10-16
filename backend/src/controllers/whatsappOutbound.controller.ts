@@ -34,14 +34,21 @@ function handleEligibilityError(res: Response, error: OutboundEligibilityError, 
   });
 }
 
+function extractOutboundTenantId(req: Request): string {
+  const authTenantId = (req as any).tenantId;
+  if (authTenantId) return authTenantId.toString();
+  if (req.body?.tenantId) return String(req.body.tenantId);
+  return '';
+}
+
 /**
  * Handles API requests to send outbound WhatsApp text messages.
  * Endpoint: POST /api/whatsapp/send-text
  */
 export const sendTextMessage = async (req: Request, res: Response): Promise<void> => {
   try {
+    const tenantId = extractOutboundTenantId(req);
     const {
-      tenantId,
       whatsappNumberId,
       to,
       message,
@@ -126,8 +133,8 @@ export const sendTextMessage = async (req: Request, res: Response): Promise<void
  */
 export const sendImage = async (req: Request, res: Response): Promise<void> => {
   try {
+    const tenantId = extractOutboundTenantId(req);
     const {
-      tenantId,
       whatsappNumberId,
       to,
       mediaUrl,
@@ -223,8 +230,8 @@ export const sendImage = async (req: Request, res: Response): Promise<void> => {
  */
 export const sendVideo = async (req: Request, res: Response): Promise<void> => {
   try {
+    const tenantId = extractOutboundTenantId(req);
     const {
-      tenantId,
       whatsappNumberId,
       to,
       mediaUrl,
@@ -320,8 +327,8 @@ export const sendVideo = async (req: Request, res: Response): Promise<void> => {
  */
 export const sendAudio = async (req: Request, res: Response): Promise<void> => {
   try {
+    const tenantId = extractOutboundTenantId(req);
     const {
-      tenantId,
       whatsappNumberId,
       to,
       mediaUrl,
@@ -414,8 +421,8 @@ export const sendAudio = async (req: Request, res: Response): Promise<void> => {
  */
 export const sendDocument = async (req: Request, res: Response): Promise<void> => {
   try {
+    const tenantId = extractOutboundTenantId(req);
     const {
-      tenantId,
       whatsappNumberId,
       to,
       mediaUrl,
@@ -514,8 +521,8 @@ export const sendDocument = async (req: Request, res: Response): Promise<void> =
  */
 export const sendTemplateMessage = async (req: Request, res: Response): Promise<void> => {
   try {
+    const tenantId = extractOutboundTenantId(req);
     const {
-      tenantId,
       whatsappNumberId,
       to,
       templateId,

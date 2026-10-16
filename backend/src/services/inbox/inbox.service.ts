@@ -247,7 +247,7 @@ export class InboxService {
 
     // 3. Reset unread count on agent reply
     await Conversation.findByIdAndUpdate(conversationObjectId, {
-      $set: { unreadCount: 0 },
+      $set: { unreadCount: 0, unreadInboundMessageIds: [], lastReadAt: new Date() },
     });
 
     // 4. Emit realtime event to tenant
@@ -272,7 +272,7 @@ export class InboxService {
 
     const updated = await Conversation.findOneAndUpdate(
       { _id: conversationObjectId, tenantId: tenantObjectId },
-      { $set: { unreadCount: 0 } },
+      { $set: { unreadCount: 0, unreadInboundMessageIds: [], lastReadAt: new Date() } },
       { new: true }
     );
     if (!updated) {
@@ -377,6 +377,55 @@ export class InboxService {
     });
 
     return updated;
+  }
+
+  /**
+   * Evaluates the canonical unread message count directly from the Message collection
+   * using the indexed query { tenantId, conversationId, direction: 'INBOUND', createdAt: { $gt: lastReadAt } }.
+   */
+  public async getCanonicalUnreadCount(
+    tenantId: string | Types.ObjectId,
+    conversationId: string | Types.ObjectId,
+    lastReadAt?: Date | null
+  ): Promise<number> {
+    const tenantObjectId = new Types.ObjectId(String(tenantId));
+    const convObjectId = new Types.ObjectId(String(conversationId));
+
+    const filter: any = {
+      tenantId: tenantObjectId,
+      conversationId: convObjectId,
+      direction: 'INBOUND',
+    };
+    if (lastReadAt) {
+      filter.createdAt = { $gt: lastReadAt };
+    }
+
+    return await Message.countDocuments(filter);
+  }
+
+  /**
+   * Reconciles a conversation's unreadCount with the canonical unread count from Message collection.
+   */
+  public async reconcileConversationUnreadCount(
+    tenantId: string | Types.ObjectId,
+    conversationId: string | Types.ObjectId
+  ): Promise<number> {
+    const tenantObjectId = new Types.ObjectId(String(tenantId));
+    const convObjectId = new Types.ObjectId(String(conversationId));
+
+    const conv = await Conversation.findOne({ _id: convObjectId, tenantId: tenantObjectId });
+    if (!conv) {
+      throw new Error('Conversation not found');
+    }
+
+    const canonicalCount = await this.getCanonicalUnreadCount(tenantId, conversationId, conv.lastReadAt);
+
+    await Conversation.updateOne(
+      { _id: convObjectId, tenantId: tenantObjectId },
+      { $set: { unreadCount: canonicalCount } }
+    );
+
+    return canonicalCount;
   }
 }
 

@@ -1,5 +1,7 @@
 import { Types } from 'mongoose';
-import { WhatsAppNumber, Tenant, WhatsAppAccount } from '../../models';
+import { WhatsAppNumber } from '../../models/WhatsAppNumber';
+import { Tenant } from '../../models/Tenant';
+import { WhatsAppAccount } from '../../models/WhatsAppAccount';
 import { logger } from '../../utils/logger';
 
 export interface ResolvedTenantContext {
@@ -55,10 +57,22 @@ export class TenantResolverService {
       };
     }
 
-    // 2. Temporary Development Fallback
-    // Isolated development mapping so incoming test webhooks map to an active tenant
+    // 2. Strict Production Guard: Reject unknown phone_number_ids in production
+    // Development auto-provisioning is strictly disabled unless explicitly in development mode
+    const isDevelopment =
+      process.env.NODE_ENV === 'development' ||
+      process.env.ENABLE_DEV_TENANT_PROVISIONING === 'true';
+
+    if (!isDevelopment) {
+      logger.warn(
+        `[TENANT_RESOLVER] Rejecting unknown phone_number_id: "${phoneNumberId}" in production mode. Auto-provisioning is disabled.`
+      );
+      return null;
+    }
+
+    // 3. Temporary Development Fallback (Accessible ONLY in explicit development mode)
     logger.warn(
-      `[DEV-MAPPING] No WhatsAppNumber record found for phone_number_id: "${phoneNumberId}". Auto-provisioning development tenant context.`
+      `[DEV-MAPPING] No WhatsAppNumber record found for phone_number_id: "${phoneNumberId}". Auto-provisioning development tenant context (development mode active).`
     );
 
     return await this.provisionDevTenantMapping({

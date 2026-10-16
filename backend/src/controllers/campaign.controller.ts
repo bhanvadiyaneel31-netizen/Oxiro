@@ -8,24 +8,30 @@ import { logger } from '../utils/logger';
  * Extracts and strictly validates tenantId from request context (headers, query, or body).
  */
 function extractTenantId(req: Request): Types.ObjectId {
-  const rawTenantId =
-    (req.headers['x-tenant-id'] as string) ||
-    (req.query.tenantId as string) ||
-    (req.body?.tenantId as string);
-
-  if (!rawTenantId || !Types.ObjectId.isValid(rawTenantId)) {
-    throw new Error('Valid tenantId is required as a header (x-tenant-id), query parameter, or in request body');
+  const authTenantId = (req as any).tenantId;
+  if (!authTenantId || !Types.ObjectId.isValid(authTenantId)) {
+    throw new Error('Authentication required: verified tenantId not found on request context');
   }
 
-  return new Types.ObjectId(rawTenantId);
+  return new Types.ObjectId(authTenantId);
+}
+
+function assertAdminRole(req: Request): void {
+  const user = (req as any).user;
+  if (user && user.role !== 'ADMIN') {
+    const error: any = new Error('Forbidden: Action requires ADMIN role');
+    error.statusCode = 403;
+    throw error;
+  }
 }
 
 /**
  * POST /api/campaigns
- * Creates a new campaign draft
+ * Creates a new campaign draft (Admin only)
  */
 export const createCampaign = async (req: Request, res: Response): Promise<void> => {
   try {
+    assertAdminRole(req);
     const tenantId = extractTenantId(req);
     const campaign = await campaignService.createCampaign({ ...req.body, tenantId });
     res.status(201).json({
@@ -34,7 +40,8 @@ export const createCampaign = async (req: Request, res: Response): Promise<void>
     });
   } catch (error: any) {
     logger.error('❌ [CampaignController] createCampaign error:', error.message);
-    res.status(400).json({ success: false, error: error.message });
+    const statusCode = error.statusCode || 400;
+    res.status(statusCode).json({ success: false, error: error.message });
   }
 };
 
@@ -129,11 +136,13 @@ export const previewCampaign = async (req: Request, res: Response): Promise<void
 };
 
 /**
+ * POST /api/campaign/**
  * POST /api/campaigns/:id/test
  * Sends a mandatory test message using the centralized outbound gateway
  */
 export const sendTestMessage = async (req: Request, res: Response): Promise<void> => {
   try {
+    assertAdminRole(req);
     const tenantId = extractTenantId(req);
     const campaignId = req.params.id;
     const { testRecipient, customParameters } = req.body;
@@ -157,7 +166,8 @@ export const sendTestMessage = async (req: Request, res: Response): Promise<void
     });
   } catch (error: any) {
     logger.error('❌ [CampaignController] sendTestMessage error:', error.message);
-    res.status(400).json({ success: false, error: error.message });
+    const statusCode = error.statusCode || 400;
+    res.status(statusCode).json({ success: false, error: error.message });
   }
 };
 
@@ -167,6 +177,7 @@ export const sendTestMessage = async (req: Request, res: Response): Promise<void
  */
 export const triggerCampaign = async (req: Request, res: Response): Promise<void> => {
   try {
+    assertAdminRole(req);
     const tenantId = extractTenantId(req);
     const campaignId = req.params.id;
     const { scheduledAt } = req.body;
@@ -178,7 +189,36 @@ export const triggerCampaign = async (req: Request, res: Response): Promise<void
     });
   } catch (error: any) {
     logger.error('❌ [CampaignController] triggerCampaign error:', error.message);
-    res.status(400).json({ success: false, error: error.message });
+    const statusCode = error.statusCode || 400;
+    res.status(statusCode).json({ success: false, error: error.message });
+  }
+};
+
+/**
+ * POST /api/campaigns/:id/reschedule
+ * Updates scheduled execution date for a scheduled campaign
+ */
+export const rescheduleCampaign = async (req: Request, res: Response): Promise<void> => {
+  try {
+    assertAdminRole(req);
+    const tenantId = extractTenantId(req);
+    const campaignId = req.params.id;
+    const { scheduledAt } = req.body;
+
+    if (!scheduledAt) {
+      res.status(400).json({ success: false, error: 'scheduledAt is required for rescheduling' });
+      return;
+    }
+
+    const campaign = await campaignService.rescheduleCampaign(tenantId, campaignId, scheduledAt);
+    res.status(200).json({
+      success: true,
+      campaign,
+    });
+  } catch (error: any) {
+    logger.error('❌ [CampaignController] rescheduleCampaign error:', error.message);
+    const statusCode = error.statusCode || 400;
+    res.status(statusCode).json({ success: false, error: error.message });
   }
 };
 
@@ -188,6 +228,7 @@ export const triggerCampaign = async (req: Request, res: Response): Promise<void
  */
 export const dispatchCampaign = async (req: Request, res: Response): Promise<void> => {
   try {
+    assertAdminRole(req);
     const tenantId = extractTenantId(req);
     const campaignId = req.params.id;
     const batchSize = req.body.batchSize ? parseInt(req.body.batchSize, 10) : undefined;
@@ -199,7 +240,8 @@ export const dispatchCampaign = async (req: Request, res: Response): Promise<voi
     });
   } catch (error: any) {
     logger.error('❌ [CampaignController] dispatchCampaign error:', error.message);
-    res.status(400).json({ success: false, error: error.message });
+    const statusCode = error.statusCode || 400;
+    res.status(statusCode).json({ success: false, error: error.message });
   }
 };
 
@@ -209,6 +251,7 @@ export const dispatchCampaign = async (req: Request, res: Response): Promise<voi
  */
 export const pauseCampaign = async (req: Request, res: Response): Promise<void> => {
   try {
+    assertAdminRole(req);
     const tenantId = extractTenantId(req);
     const campaignId = req.params.id;
     const campaign = await campaignService.pauseCampaign(tenantId, campaignId);
@@ -218,7 +261,8 @@ export const pauseCampaign = async (req: Request, res: Response): Promise<void> 
     });
   } catch (error: any) {
     logger.error('❌ [CampaignController] pauseCampaign error:', error.message);
-    res.status(400).json({ success: false, error: error.message });
+    const statusCode = error.statusCode || 400;
+    res.status(statusCode).json({ success: false, error: error.message });
   }
 };
 
@@ -228,6 +272,7 @@ export const pauseCampaign = async (req: Request, res: Response): Promise<void> 
  */
 export const resumeCampaign = async (req: Request, res: Response): Promise<void> => {
   try {
+    assertAdminRole(req);
     const tenantId = extractTenantId(req);
     const campaignId = req.params.id;
     const campaign = await campaignService.resumeCampaign(tenantId, campaignId);
@@ -237,7 +282,8 @@ export const resumeCampaign = async (req: Request, res: Response): Promise<void>
     });
   } catch (error: any) {
     logger.error('❌ [CampaignController] resumeCampaign error:', error.message);
-    res.status(400).json({ success: false, error: error.message });
+    const statusCode = error.statusCode || 400;
+    res.status(statusCode).json({ success: false, error: error.message });
   }
 };
 
@@ -247,6 +293,7 @@ export const resumeCampaign = async (req: Request, res: Response): Promise<void>
  */
 export const cancelCampaign = async (req: Request, res: Response): Promise<void> => {
   try {
+    assertAdminRole(req);
     const tenantId = extractTenantId(req);
     const campaignId = req.params.id;
     const { reason } = req.body;
@@ -257,7 +304,8 @@ export const cancelCampaign = async (req: Request, res: Response): Promise<void>
     });
   } catch (error: any) {
     logger.error('❌ [CampaignController] cancelCampaign error:', error.message);
-    res.status(400).json({ success: false, error: error.message });
+    const statusCode = error.statusCode || 400;
+    res.status(statusCode).json({ success: false, error: error.message });
   }
 };
 

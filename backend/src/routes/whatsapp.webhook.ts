@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { verifyWebhook, handleWebhook } from '../controllers/whatsappWebhook.controller';
+import { verifyWebhookSignature } from '../middleware/webhookSignature.middleware';
 
 const router = Router();
 
@@ -11,8 +12,9 @@ router.get('/', verifyWebhook);
 
 /**
  * Route: POST /webhooks/whatsapp
- * Used by Meta to push incoming customer messages, delivery receipts, read statuses, and errors.
+ * Cryptographically verifies Meta X-Hub-Signature-256 HMAC-SHA256 signature
+ * before processing incoming messages, delivery receipts, or statuses.
  */
-router.post('/', handleWebhook);
+router.post('/', verifyWebhookSignature, handleWebhook);
 
 export default router;

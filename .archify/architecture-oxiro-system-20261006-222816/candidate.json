@@ -1,0 +1,479 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Oxiro WhatsApp SaaS — System Architecture",
+    "output": ".archify/architecture-oxiro-system-20261006-222816/architecture-oxiro-system.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/bhanvadiyaneel31-netizen/Oxiro",
+      "revision": "fb1404acf495c6b102d3e9716b0ffe7ecd948446",
+      "provider": "github",
+      "link_mode": "web"
+    }
+  },
+  "components": [
+    {
+      "id": "client_apps",
+      "type": "external",
+      "icon": "person",
+      "label": "Client Applications",
+      "sublabel": "Admin CRM / Agents / REST",
+      "pos": [50, 200],
+      "size": [140, 60]
+    },
+    {
+      "id": "api_gateway",
+      "type": "backend",
+      "icon": "backend",
+      "label": "Express API Gateway",
+      "sublabel": "Port 5001 • Helmet • CORS",
+      "tag": "HTTP Server",
+      "pos": [250, 200],
+      "size": [140, 60],
+      "sources": [
+        {
+          "path": "backend/src/server.ts",
+          "line": 23,
+          "end_line": 86,
+          "label": "Express Server & Route Mounts"
+        }
+      ]
+    },
+    {
+      "id": "campaign_engine",
+      "type": "backend",
+      "icon": "briefcase",
+      "label": "Campaign Engine",
+      "sublabel": "Audience & Lifecycle",
+      "tag": "Bulk Messaging",
+      "pos": [460, 80],
+      "size": [145, 60],
+      "sources": [
+        {
+          "path": "backend/src/services/campaign/campaign.service.ts",
+          "line": 39,
+          "end_line": 95,
+          "label": "Campaign Lifecycle Service"
+        }
+      ]
+    },
+    {
+      "id": "team_inbox",
+      "type": "backend",
+      "icon": "person",
+      "label": "Team Inbox Service",
+      "sublabel": "Handoff & SSE Stream",
+      "tag": "Collaboration",
+      "pos": [460, 200],
+      "size": [145, 60],
+      "sources": [
+        {
+          "path": "backend/src/services/inbox/inbox.service.ts",
+          "line": 36,
+          "end_line": 105,
+          "label": "Team Inbox Service"
+        }
+      ]
+    },
+    {
+      "id": "commerce_service",
+      "type": "backend",
+      "icon": "clock",
+      "label": "Orders & Revenue",
+      "sublabel": "State Machine & Minor Units",
+      "tag": "Commerce",
+      "pos": [460, 320],
+      "size": [145, 60],
+      "sources": [
+        {
+          "path": "backend/src/services/orders/order.service.ts",
+          "line": 42,
+          "end_line": 110,
+          "label": "Order Service & State Machine"
+        }
+      ]
+    },
+    {
+      "id": "outbound_queue",
+      "type": "messagebus",
+      "icon": "messagebus",
+      "label": "Outbound Queue",
+      "sublabel": "BullMQ: oxiro-outbound",
+      "tag": "Job Buffer",
+      "pos": [680, 80],
+      "size": [145, 60],
+      "sources": [
+        {
+          "path": "backend/src/queues/outbound.queue.ts",
+          "line": 44,
+          "end_line": 85,
+          "label": "BullMQ Outbound Queue"
+        }
+      ]
+    },
+    {
+      "id": "compliance_guard",
+      "type": "security",
+      "icon": "security",
+      "label": "Compliance Guard",
+      "sublabel": "Opt-Out • Consent • 24h",
+      "tag": "Policy Rules",
+      "pos": [680, 200],
+      "size": [145, 60],
+      "sources": [
+        {
+          "path": "backend/src/services/outbound/outboundEligibility.service.ts",
+          "line": 23,
+          "end_line": 85,
+          "label": "Outbound Eligibility Rules"
+        }
+      ]
+    },
+    {
+      "id": "rate_limiter",
+      "type": "security",
+      "icon": "security",
+      "label": "Outbound Rate Limiter",
+      "sublabel": "Atomic Redis Lua Script",
+      "tag": "Tier Limiter",
+      "pos": [680, 320],
+      "size": [145, 60],
+      "sources": [
+        {
+          "path": "backend/src/services/limiter/outboundRateLimiter.service.ts",
+          "line": 38,
+          "end_line": 95,
+          "label": "Atomic Lua Script"
+        }
+      ]
+    },
+    {
+      "id": "outbound_worker",
+      "type": "backend",
+      "icon": "backend",
+      "label": "Outbound Worker",
+      "sublabel": "State Check & Throttling",
+      "tag": "Worker Pool",
+      "pos": [900, 80],
+      "size": [145, 60],
+      "sources": [
+        {
+          "path": "backend/src/workers/outbound.worker.ts",
+          "line": 35,
+          "end_line": 120,
+          "label": "BullMQ Outbound Worker"
+        }
+      ]
+    },
+    {
+      "id": "outbound_gateway",
+      "type": "backend",
+      "icon": "backend",
+      "label": "Outbound Gateway",
+      "sublabel": "Eligibility & Dispatch Hub",
+      "tag": "Core Dispatcher",
+      "pos": [900, 200],
+      "size": [145, 60],
+      "sources": [
+        {
+          "path": "backend/src/services/outbound/whatsappOutbound.service.ts",
+          "line": 25,
+          "end_line": 90,
+          "label": "WhatsApp Outbound Gateway"
+        }
+      ]
+    },
+    {
+      "id": "inbound_processor",
+      "type": "backend",
+      "icon": "backend",
+      "label": "Inbound Processor",
+      "sublabel": "Tenant & Message Parse",
+      "tag": "Idempotent Sync",
+      "pos": [900, 320],
+      "size": [145, 60],
+      "sources": [
+        {
+          "path": "backend/src/services/webhook/whatsappWebhookProcessor.ts",
+          "line": 32,
+          "end_line": 115,
+          "label": "Webhook Inbound Processor"
+        }
+      ]
+    },
+    {
+      "id": "meta_api_adapter",
+      "type": "backend",
+      "icon": "cloud",
+      "label": "Cloud API Client",
+      "sublabel": "Graph API v22.0 HTTP",
+      "tag": "Meta Adapter",
+      "pos": [1120, 200],
+      "size": [145, 60],
+      "sources": [
+        {
+          "path": "backend/src/services/whatsapp/whatsappCloudApi.service.ts",
+          "line": 42,
+          "end_line": 110,
+          "label": "Meta Cloud API Client"
+        }
+      ]
+    },
+    {
+      "id": "webhook_ingress",
+      "type": "backend",
+      "icon": "backend",
+      "label": "Webhook Ingress",
+      "sublabel": "Verify Token & Route",
+      "tag": "Webhook Endpoint",
+      "pos": [1120, 320],
+      "size": [145, 60],
+      "sources": [
+        {
+          "path": "backend/src/controllers/whatsappWebhook.controller.ts",
+          "line": 20,
+          "end_line": 70,
+          "label": "Webhook Controller"
+        }
+      ]
+    },
+    {
+      "id": "meta_platform",
+      "type": "external",
+      "brand": "whatsapp",
+      "label": "Meta WhatsApp Cloud",
+      "sublabel": "Graph API & Webhook Dispatch",
+      "pos": [1330, 260],
+      "size": [145, 60]
+    },
+    {
+      "id": "mongodb_cluster",
+      "type": "database",
+      "brand": "mongodb",
+      "label": "MongoDB Database",
+      "sublabel": "16 Multi-Tenant Collections",
+      "tag": "Primary Datastore",
+      "pos": [460, 450],
+      "size": [155, 60],
+      "sources": [
+        {
+          "path": "backend/src/config/database.ts",
+          "line": 33,
+          "end_line": 63,
+          "label": "Mongoose Atlas Connection"
+        }
+      ]
+    },
+    {
+      "id": "redis_store",
+      "type": "database",
+      "brand": "redis",
+      "label": "Redis Instance",
+      "sublabel": "Rate Limits & BullMQ State",
+      "tag": "In-Memory Store",
+      "pos": [680, 450],
+      "size": [145, 60],
+      "sources": [
+        {
+          "path": "backend/src/config/redis.ts",
+          "line": 22,
+          "end_line": 95,
+          "label": "ioredis Connection Manager"
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Oxiro Cloud Application Environment",
+      "wraps": [
+        "api_gateway",
+        "campaign_engine",
+        "team_inbox",
+        "commerce_service",
+        "outbound_queue",
+        "compliance_guard",
+        "rate_limiter",
+        "outbound_worker",
+        "outbound_gateway",
+        "inbound_processor",
+        "meta_api_adapter",
+        "webhook_ingress",
+        "mongodb_cluster",
+        "redis_store"
+      ],
+      "pad": 22
+    },
+    {
+      "kind": "security-group",
+      "label": "Service Mesh & Worker Pool",
+      "wraps": [
+        "api_gateway",
+        "campaign_engine",
+        "team_inbox",
+        "commerce_service",
+        "outbound_queue",
+        "compliance_guard",
+        "rate_limiter",
+        "outbound_worker",
+        "outbound_gateway",
+        "inbound_processor",
+        "meta_api_adapter",
+        "webhook_ingress"
+      ],
+      "pad": 14
+    },
+    {
+      "kind": "security-group",
+      "label": "Persistence & Cache Tier",
+      "wraps": [
+        "mongodb_cluster",
+        "redis_store"
+      ],
+      "pad": 14
+    }
+  ],
+  "connections": [
+    {
+      "id": "client-to-gateway",
+      "from": "client_apps",
+      "to": "api_gateway",
+      "label": "HTTPS REST",
+      "variant": "emphasis"
+    },
+    {
+      "id": "gateway-to-campaign",
+      "from": "api_gateway",
+      "to": "campaign_engine",
+      "label": "campaign API"
+    },
+    {
+      "id": "gateway-to-inbox",
+      "from": "api_gateway",
+      "to": "team_inbox",
+      "label": "inbox API"
+    },
+    {
+      "id": "gateway-to-orders",
+      "from": "api_gateway",
+      "to": "commerce_service",
+      "label": "orders API"
+    },
+    {
+      "id": "campaign-to-queue",
+      "from": "campaign_engine",
+      "to": "outbound_queue",
+      "label": "enqueue bulk",
+      "variant": "emphasis"
+    },
+    {
+      "id": "queue-to-worker",
+      "from": "outbound_queue",
+      "to": "outbound_worker",
+      "label": "BullMQ pop",
+      "variant": "emphasis"
+    },
+    {
+      "id": "worker-to-gateway",
+      "from": "outbound_worker",
+      "to": "outbound_gateway",
+      "label": "process job",
+      "variant": "emphasis"
+    },
+    {
+      "id": "outbound-to-compliance",
+      "from": "outbound_gateway",
+      "to": "compliance_guard",
+      "label": "policy check",
+      "variant": "security"
+    },
+    {
+      "id": "outbound-to-limiter",
+      "from": "outbound_gateway",
+      "to": "rate_limiter",
+      "label": "check limits",
+      "variant": "security"
+    },
+    {
+      "id": "outbound-to-adapter",
+      "from": "outbound_gateway",
+      "to": "meta_api_adapter",
+      "label": "send message",
+      "variant": "emphasis"
+    },
+    {
+      "id": "adapter-to-meta",
+      "from": "meta_api_adapter",
+      "to": "meta_platform",
+      "label": "POST /messages",
+      "variant": "emphasis"
+    },
+    {
+      "id": "meta-to-webhook",
+      "from": "meta_platform",
+      "to": "webhook_ingress",
+      "label": "POST /webhooks",
+      "variant": "emphasis"
+    },
+    {
+      "id": "webhook-to-processor",
+      "from": "webhook_ingress",
+      "to": "inbound_processor",
+      "label": "parse payload"
+    },
+    {
+      "id": "limiter-to-redis",
+      "from": "rate_limiter",
+      "to": "redis_store",
+      "label": "atomic Lua",
+      "variant": "dashed"
+    },
+    {
+      "id": "orders-to-mongo",
+      "from": "commerce_service",
+      "to": "mongodb_cluster",
+      "label": "order collection",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "API Gateway & Ingress",
+      "items": [
+        "Express 4.21 server on port 5001 with Helmet security headers and CORS middleware",
+        "Meta webhook subscription challenge verification and inbound event routing",
+        "Idempotent WebhookEvent audit log keyed by provider event ID preventing duplicate processing"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Queues & Execution",
+      "items": [
+        "Centralized BullMQ oxiro-outbound queue backed by Redis with retry backoff strategy",
+        "OutboundWorker re-evaluates campaign state (PAUSED / CANCELLED) before message dispatch",
+        "Send-time recipient marketing consent and opt-out checks prevent non-compliant delivery"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Policy & Compliance",
+      "items": [
+        "Outbound rate limiter enforces phone number, tenant, and marketing frequency caps via Redis Lua",
+        "24-hour customer service window enforcement for session messages vs pre-approved templates",
+        "Opt-out directive handling (STOP, UNSUBSCRIBE) with verifiable consent history"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Multi-Tenant Persistence",
+      "items": [
+        "MongoDB Atlas stores 16 tenant-isolated domain collections via Mongoose models",
+        "Atomic per-day OrderCounter sequence generates collision-safe numbers (OX-YYYYMMDD-NNNNNN)",
+        "Team Inbox provides real-time Server-Sent Events (SSE) broadcasting and agent handoff"
+      ]
+    }
+  ]
+}

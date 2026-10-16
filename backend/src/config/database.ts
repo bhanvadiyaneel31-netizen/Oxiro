@@ -26,6 +26,33 @@ mongoose.connection.on('reconnected', () => {
   logger.info('🔄 MongoDB reconnected successfully');
 });
 
+import { inboundLedgerService } from '../services/webhook/inboundLedger.service';
+
+/**
+ * Verifies that the connected MongoDB topology supports multi-document transactions.
+ * In production (NODE_ENV === 'production') or when ENFORCE_TRANSACTIONS is set,
+ * multi-document transactions are strictly mandatory.
+ */
+export const verifyTransactionTopology = async (): Promise<boolean> => {
+  const supportsTransactions = await inboundLedgerService.supportsTransactions();
+  if (!supportsTransactions) {
+    const errorMsg =
+      '❌ FATAL: Production requires MongoDB replica set with multi-document transaction support. Standalone MongoDB topology is not permitted.';
+    if (process.env.NODE_ENV === 'production' || process.env.ENFORCE_TRANSACTIONS === 'true') {
+      logger.error(errorMsg);
+      throw new Error(
+        'Production requires MongoDB replica set with multi-document transaction support. Standalone MongoDB topology is not permitted.'
+      );
+    }
+    logger.warn(
+      '⚠️ [Topology] Connected to Standalone MongoDB without replica set transaction support. (Allowed only in non-production test/development)'
+    );
+    return false;
+  }
+  logger.info('✅ [Topology] Verified MongoDB replica set with multi-document transaction support.');
+  return true;
+};
+
 /**
  * Connects to MongoDB Atlas using Mongoose.
  * Fails safely if MONGODB_URI is missing or if connection fails.
@@ -42,8 +69,11 @@ export const connectDatabase = async (): Promise<void> => {
     logger.info('🔌 Connecting to MongoDB...');
     await mongoose.connect(mongoUri, {
       serverSelectionTimeoutMS: 5000,
+      autoIndex: process.env.NODE_ENV !== 'production',
+      autoCreate: process.env.NODE_ENV !== 'production',
     });
     logger.info('✅ MongoDB connected successfully');
+    await verifyTransactionTopology();
   } catch (error) {
     logger.error('❌ MongoDB connection failed');
     if (process.env.NODE_ENV !== 'production') {

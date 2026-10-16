@@ -10,7 +10,8 @@ import {
 } from '../services/outbound/whatsappOutbound.service';
 import { OutboundEligibilityError } from '../services/outbound/outboundEligibility.service';
 import { WhatsAppCloudApiError } from '../services/whatsapp/whatsappCloudApi.service';
-import { Campaign, CampaignRecipient, Contact } from '../models';
+import { Campaign, CampaignRecipient, Contact, WhatsAppNumber } from '../models';
+import { whatsappAccountHealthService } from '../services/security/whatsappAccountHealth.service';
 import { logger } from '../utils/logger';
 
 let outboundWorker: Worker<OutboundJobPayload, SendTextMessageResponse> | null = null;
@@ -191,6 +192,7 @@ export async function processOutboundJob(
           rateLimitOptions: data.rateLimitOptions,
           source: data.attemptContext?.source,
           agentId: data.attemptContext?.agentId,
+          campaignId: data.attemptContext?.campaignId,
         });
         break;
       }
@@ -312,18 +314,39 @@ export async function processOutboundJob(
           statusCode: error.statusCode,
           message: error.message,
         });
+
+        // If provider returned 401 or OAuth 190, flag the account as requiring reconnection
+        if (error.statusCode === 401 || error.providerCode === 190) {
+          try {
+            const number = await WhatsAppNumber.findOne({
+              _id: data.whatsappNumberId,
+              tenantId: data.tenantId,
+            });
+            if (number && number.whatsappAccountId) {
+              await whatsappAccountHealthService.handleProviderAuthFailure(
+                data.tenantId,
+                number.whatsappAccountId,
+                error
+              );
+            }
+          } catch (flagErr: any) {
+            logger.warn(`[OutboundWorker] Could not flag account following auth failure: ${flagErr.message}`);
+          }
+        }
+
         await updateCampaignFailure(error);
         throw new UnrecoverableError(`Provider rejected request: ${error.message}`);
       }
     }
 
-    // Invalid parameters / not found errors are NON-RETRYABLE
+    // Invalid parameters / not found / reconnection required errors are NON-RETRYABLE
     const msg = error?.message || String(error);
     if (
       msg.includes('not found') ||
       msg.includes('is required') ||
       msg.includes('Invalid') ||
-      msg.includes('does not match')
+      msg.includes('does not match') ||
+      msg.includes('requires reconnection')
     ) {
       await updateCampaignFailure(error);
       throw new UnrecoverableError(`Validation failed: ${msg}`);

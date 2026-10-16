@@ -19,6 +19,7 @@ import {
   listAgents,
   subscribeEvents,
 } from '../controllers/inbox.controller';
+import { requireRole } from '../middleware/auth.middleware';
 
 const router = Router();
 
@@ -26,7 +27,7 @@ const router = Router();
 router.get('/events', subscribeEvents);
 
 // Agent management
-router.post('/agents', createAgent);
+router.post('/agents', requireRole('ADMIN'), createAgent);
 router.get('/agents', listAgents);
 
 // Canned Responses

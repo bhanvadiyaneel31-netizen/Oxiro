@@ -5,23 +5,19 @@ import { assignmentService } from '../services/inbox/assignment.service';
 import { conversationNoteService } from '../services/inbox/conversationNote.service';
 import { cannedResponseService } from '../services/inbox/cannedResponse.service';
 import { inboxEventsService } from '../services/inbox/inboxEvents.service';
-import { Agent } from '../models/Agent';
+import { Agent, AgentRole, AgentStatus } from '../models/Agent';
 import { logger } from '../utils/logger';
 
 /**
  * Extracts and strictly validates tenantId from request context (headers, query, or body).
  */
 export function extractTenantId(req: Request): Types.ObjectId {
-  const rawTenantId =
-    (req.headers['x-tenant-id'] as string) ||
-    (req.query.tenantId as string) ||
-    (req.body?.tenantId as string);
-
-  if (!rawTenantId || !Types.ObjectId.isValid(rawTenantId)) {
-    throw new Error('Valid tenantId is required as a header (x-tenant-id), query parameter, or in request body');
+  const authTenantId = (req as any).tenantId;
+  if (!authTenantId || !Types.ObjectId.isValid(authTenantId)) {
+    throw new Error('Authentication required: verified tenantId not found on request context');
   }
 
-  return new Types.ObjectId(rawTenantId);
+  return new Types.ObjectId(authTenantId);
 }
 
 /**
@@ -293,14 +289,48 @@ export const deleteCannedResponse = async (req: Request, res: Response): Promise
 
 /**
  * POST /api/inbox/agents
+ * Provisions an agent profile strictly scoped to the tenant (Admin only).
  */
 export const createAgent = async (req: Request, res: Response): Promise<void> => {
   try {
+    const user = (req as any).user;
+    if (user && user.role !== 'ADMIN') {
+      res.status(403).json({
+        success: false,
+        error: 'Forbidden: Only ADMIN users can create agent profiles',
+      });
+      return;
+    }
+
     const tenantId = extractTenantId(req);
+    const { displayName, email, role, status, isOnline, maxOpenConversations, userId } = req.body;
+
+    if (!displayName || typeof displayName !== 'string' || displayName.trim() === '') {
+      res.status(400).json({
+        success: false,
+        error: 'displayName is required',
+      });
+      return;
+    }
+
+    const agentRole: AgentRole = role === 'ADMIN' ? 'ADMIN' : 'AGENT';
+    const agentStatus: AgentStatus = status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE';
+    const parsedConversations =
+      typeof maxOpenConversations === 'number' && maxOpenConversations >= 1 && maxOpenConversations <= 100
+        ? maxOpenConversations
+        : 10;
+
     const agent = await Agent.create({
       tenantId,
-      ...req.body,
+      displayName: displayName.trim(),
+      ...(email && typeof email === 'string' ? { email: email.trim().toLowerCase() } : {}),
+      ...(userId ? { userId } : {}),
+      role: agentRole,
+      status: agentStatus,
+      isOnline: isOnline === false ? false : true,
+      maxOpenConversations: parsedConversations,
     });
+
     res.status(201).json({ success: true, agent });
   } catch (err: any) {
     res.status(400).json({ success: false, error: err.message });

@@ -10,6 +10,7 @@ import { WhatsAppNumber } from '../../models/WhatsAppNumber';
 import { Template } from '../../models/Template';
 import { campaignSafetyService } from './campaignSafety.service';
 import { whatsappOutboundService } from '../outbound/whatsappOutbound.service';
+import { campaignSchedulerService } from './campaignScheduler.service';
 import { logger } from '../../utils/logger';
 
 export interface CreateCampaignParams {
@@ -409,6 +410,9 @@ export class CampaignService {
       campaign.status = 'SCHEDULED';
       this.addAudit(campaign, 'CAMPAIGN_SCHEDULED', { scheduledAt: scheduledTime.toISOString() });
       await campaign.save();
+
+      // Automatically register with reliable background scheduler
+      await campaignSchedulerService.scheduleCampaign(campaign);
       return campaign;
     }
 
@@ -426,7 +430,31 @@ export class CampaignService {
     });
 
     await campaign.save();
+
+    // Automatically register with reliable background scheduler
+    await campaignSchedulerService.scheduleGracePeriod(campaign);
     return campaign;
+  }
+
+  /**
+   * Reschedules an existing campaign for a new future execution date.
+   */
+  public async rescheduleCampaign(
+    tenantId: string | Types.ObjectId,
+    campaignId: string | Types.ObjectId,
+    newScheduledAt: Date | string
+  ): Promise<ICampaign> {
+    const campaign = await this.getCampaign(tenantId, campaignId);
+    if (['DISPATCHING', 'COMPLETED', 'CANCELLED'].includes(campaign.status)) {
+      throw new Error(`Cannot reschedule campaign with status "${campaign.status}"`);
+    }
+
+    const scheduledTime = new Date(newScheduledAt);
+    if (isNaN(scheduledTime.getTime())) {
+      throw new Error('Invalid scheduledAt timestamp');
+    }
+
+    return this.triggerCampaign(tenantId, campaignId, { scheduledAt: scheduledTime });
   }
 
   /**

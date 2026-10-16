@@ -54,6 +54,7 @@ export interface IMessageProviderError {
 }
 
 export interface IMessageProvider {
+  name?: string;
   messageId?: string;
   status?: string;
   timestamp?: Date;
@@ -67,6 +68,7 @@ export interface IMessage extends Document {
   conversationId: Types.ObjectId;
   contactId: Types.ObjectId;
   whatsappNumberId: Types.ObjectId;
+  campaignId?: Types.ObjectId;
   direction: MessageDirection;
   type: MessageType;
   content: IMessageContent;
@@ -131,6 +133,7 @@ const MessageProviderErrorSchema = new Schema<IMessageProviderError>(
 
 const MessageProviderSchema = new Schema<IMessageProvider>(
   {
+    name: { type: String, default: 'WHATSAPP', trim: true },
     messageId: { type: String, trim: true },
     status: { type: String, trim: true },
     timestamp: { type: Date },
@@ -165,6 +168,12 @@ const MessageSchema = new Schema<IMessage>(
       ref: 'WhatsAppNumber',
       required: [true, 'whatsappNumberId is required'],
       index: true,
+    },
+    campaignId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Campaign',
+      index: true,
+      sparse: true,
     },
     direction: {
       type: String,
@@ -211,9 +220,14 @@ const MessageSchema = new Schema<IMessage>(
 
 // Indexes for conversation history & provider idempotency
 MessageSchema.index({ tenantId: 1, conversationId: 1, createdAt: 1 });
+MessageSchema.index({ tenantId: 1, conversationId: 1, direction: 1, createdAt: -1 });
 MessageSchema.index({ tenantId: 1, contactId: 1, createdAt: -1 });
 MessageSchema.index({ tenantId: 1, 'provider.messageId': 1 });
-MessageSchema.index({ 'provider.messageId': 1 }, { sparse: true });
+MessageSchema.index({ 'provider.messageId': 1 }, { unique: true, sparse: true });
+MessageSchema.index(
+  { tenantId: 1, 'provider.name': 1, 'provider.messageId': 1 },
+  { unique: true, sparse: true }
+);
 MessageSchema.index({ tenantId: 1, idempotencyKey: 1 }, { sparse: true });
 
 export const Message =

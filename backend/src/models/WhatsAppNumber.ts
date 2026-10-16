@@ -1,6 +1,6 @@
 import mongoose, { Document, Schema, Types } from 'mongoose';
 
-export type WhatsAppNumberStatus = 'ACTIVE' | 'INACTIVE';
+export type WhatsAppNumberStatus = 'ACTIVE' | 'INACTIVE' | 'CONNECTED' | 'DISCONNECTED';
 
 export interface IWhatsAppNumber extends Document {
   _id: Types.ObjectId;
@@ -13,6 +13,8 @@ export interface IWhatsAppNumber extends Document {
   qualityRating?: string;
   messagingTier?: string;
   messagingLimit?: number;
+  isRegistered?: boolean;
+  registeredAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -48,7 +50,7 @@ const WhatsAppNumberSchema = new Schema<IWhatsAppNumber>(
     },
     status: {
       type: String,
-      enum: ['ACTIVE', 'INACTIVE'],
+      enum: ['ACTIVE', 'INACTIVE', 'CONNECTED', 'DISCONNECTED'],
       default: 'ACTIVE',
       required: true,
     },
@@ -62,6 +64,13 @@ const WhatsAppNumberSchema = new Schema<IWhatsAppNumber>(
     },
     messagingLimit: {
       type: Number,
+    },
+    isRegistered: {
+      type: Boolean,
+      default: false,
+    },
+    registeredAt: {
+      type: Date,
     },
   },
   {

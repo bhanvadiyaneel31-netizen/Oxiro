@@ -6,8 +6,16 @@ export type CampaignRecipientStatus =
   | 'ELIGIBLE'
   | 'QUEUED'
   | 'SENT'
+  | 'DELIVERED'
+  | 'READ'
   | 'FAILED'
   | 'CANCELLED';
+
+export interface ICampaignRecipientCountersIncremented {
+  delivered?: boolean;
+  read?: boolean;
+  failed?: boolean;
+}
 
 export interface ICampaignRecipient extends Document {
   _id: Types.ObjectId;
@@ -21,11 +29,14 @@ export interface ICampaignRecipient extends Document {
   reasonCode?: string;
   queuedAt?: Date;
   sentAt?: Date;
+  deliveredAt?: Date;
+  readAt?: Date;
   failedAt?: Date;
   cancelledAt?: Date;
   outboundJobId?: string;
   idempotencyKey?: string;
   providerMessageId?: string;
+  countersIncremented?: ICampaignRecipientCountersIncremented;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -68,6 +79,8 @@ const CampaignRecipientSchema = new Schema<ICampaignRecipient>(
         'ELIGIBLE',
         'QUEUED',
         'SENT',
+        'DELIVERED',
+        'READ',
         'FAILED',
         'CANCELLED',
       ],
@@ -79,11 +92,18 @@ const CampaignRecipientSchema = new Schema<ICampaignRecipient>(
     reasonCode: { type: String, trim: true },
     queuedAt: { type: Date },
     sentAt: { type: Date },
+    deliveredAt: { type: Date },
+    readAt: { type: Date },
     failedAt: { type: Date },
     cancelledAt: { type: Date },
     outboundJobId: { type: String, trim: true },
     idempotencyKey: { type: String, trim: true },
     providerMessageId: { type: String, trim: true },
+    countersIncremented: {
+      delivered: { type: Boolean, default: false },
+      read: { type: Boolean, default: false },
+      failed: { type: Boolean, default: false },
+    },
   },
   {
     timestamps: true,
@@ -101,6 +121,7 @@ CampaignRecipientSchema.index({ tenantId: 1, campaignId: 1, status: 1 });
 CampaignRecipientSchema.index({ tenantId: 1, contactId: 1, createdAt: -1 });
 CampaignRecipientSchema.index({ tenantId: 1, campaignId: 1, _id: 1 });
 CampaignRecipientSchema.index({ tenantId: 1, idempotencyKey: 1 }, { sparse: true });
+CampaignRecipientSchema.index({ tenantId: 1, providerMessageId: 1 }, { sparse: true });
 
 export const CampaignRecipient =
   mongoose.models.CampaignRecipient ||
