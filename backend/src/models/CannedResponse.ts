@@ -4,6 +4,7 @@ export interface ICannedResponse extends Document {
   _id: Types.ObjectId;
   tenantId: Types.ObjectId;
   name: string;
+  title?: string;
   shortcut: string;
   content: string;
   category?: string;
@@ -52,8 +53,15 @@ const CannedResponseSchema = new Schema<ICannedResponse>(
   },
   {
     timestamps: true,
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true },
   }
 );
+
+// Virtual title field for API backwards-compatibility with frontend
+CannedResponseSchema.virtual('title').get(function (this: ICannedResponse) {
+  return this.name;
+});
 
 // Indexes: tenant-scoped unique shortcut
 CannedResponseSchema.index({ tenantId: 1, shortcut: 1 }, { unique: true });

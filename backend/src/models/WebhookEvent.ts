@@ -94,6 +94,7 @@ const WebhookEventSchema = new Schema<IWebhookEvent>(
 // Unique index for webhook event idempotency
 WebhookEventSchema.index({ provider: 1, providerEventId: 1 }, { unique: true });
 WebhookEventSchema.index({ provider: 1, providerEventId: 1, status: 1, leaseExpiresAt: 1 });
+WebhookEventSchema.index({ attempts: 1 });
 
 // Completed-event retention TTL index (expires PROCESSED events after 30 days)
 // FAILED (dead-letter) and in-flight/pending events are preserved indefinitely for audit

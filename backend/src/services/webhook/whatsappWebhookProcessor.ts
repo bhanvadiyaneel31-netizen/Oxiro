@@ -15,6 +15,10 @@ import { ParsedMessageEvent } from '../whatsappWebhook.service';
 import { optOutService } from '../compliance/optOut.service';
 import { assignmentService } from '../inbox/assignment.service';
 import { inboxEventsService } from '../inbox/inboxEvents.service';
+import { serializeMessage } from '../inbox/messageSerializer';
+import { responseCorrelationService } from '../response/responseCorrelation.service';
+import { autoReplyService } from '../autoreply/autoReply.service';
+import { interactiveExperienceService } from '../interactive/interactiveExperience.service';
 
 export interface WebhookProcessorTestHooks {
   beforeBusinessWrites?: (claimId: string, messageId: string) => Promise<void>;
@@ -169,6 +173,15 @@ export class WhatsAppWebhookProcessor {
     }
 
     let session: ClientSession | undefined;
+    const heartbeat = webhookClaimManager.createHeartbeat(webhookEvent._id, claimId, {
+      intervalMs: 10000,
+      extensionMs: 30000,
+      messageId,
+      onClaimLost: () => {
+        logger.warn(`⚠️ [WebhookProcessor] Heartbeat lease lost for event ${webhookEvent._id} (claim: ${claimId})`);
+      },
+    });
+    heartbeat.start();
 
     try {
       if (this.testHooks?.beforeBusinessWrites) {
@@ -237,6 +250,7 @@ export class WhatsAppWebhookProcessor {
       // ----------------------------------------------------------------------
       // TRANSACTION INITIALIZATION (MANDATORY IN PRODUCTION)
       // ----------------------------------------------------------------------
+      heartbeat.pauseLedger();
       const canTransact = await inboundLedgerService.supportsTransactions();
       if (canTransact) {
         try {
@@ -789,7 +803,7 @@ export class WhatsAppWebhookProcessor {
           ? 'CONTACT'
           : upperType === 'STICKER'
           ? 'STICKER'
-          : upperType === 'INTERACTIVE'
+          : upperType === 'INTERACTIVE' || upperType === 'BUTTON'
           ? 'INTERACTIVE'
           : 'UNKNOWN';
 
@@ -880,6 +894,41 @@ export class WhatsAppWebhookProcessor {
           break;
         }
 
+        case 'INTERACTIVE': {
+          let interactiveText = textBody;
+          if (rawMessage?.interactive) {
+            if (rawMessage.interactive.type === 'button_reply' && rawMessage.interactive.button_reply) {
+              const br = rawMessage.interactive.button_reply;
+              interactiveText = br.title || br.id;
+              content.interactive = {
+                type: 'button_reply',
+                buttonReply: { id: br.id, title: br.title },
+              };
+            } else if (rawMessage.interactive.type === 'list_reply' && rawMessage.interactive.list_reply) {
+              const lr = rawMessage.interactive.list_reply;
+              interactiveText = lr.title || lr.id;
+              content.interactive = {
+                type: 'list_reply',
+                listReply: { id: lr.id, title: lr.title, description: lr.description },
+              };
+            }
+          } else if ((rawMessage as any)?.button) {
+            const rawBtn = (rawMessage as any).button;
+            interactiveText = rawBtn.text || rawBtn.payload;
+            content.interactive = {
+              type: 'button_reply',
+              buttonReply: {
+                id: rawBtn.payload || rawBtn.text,
+                title: rawBtn.text,
+              },
+            };
+          }
+          if (interactiveText !== undefined) {
+            content.text = interactiveText;
+          }
+          break;
+        }
+
         default:
           if (textBody !== undefined) content.text = textBody;
           break;
@@ -915,6 +964,32 @@ export class WhatsAppWebhookProcessor {
 
       if (!messageDoc) {
         try {
+          let inboundContext: any = undefined;
+          let replyToMessageId: Types.ObjectId | undefined = undefined;
+
+          if (rawMessage.context && rawMessage.context.id) {
+            inboundContext = {
+              messageId: rawMessage.context.id,
+              from: rawMessage.context.from,
+              forwarded: Boolean(rawMessage.context.forwarded),
+              frequentlyForwarded: Boolean(rawMessage.context.frequently_forwarded),
+            };
+
+            // Resolve referenced message strictly within the active tenant and conversation
+            const referencedMsg = await Message.findOne(
+              {
+                tenantId,
+                conversationId: conversation._id,
+                'provider.messageId': rawMessage.context.id,
+              },
+              null,
+              session ? { session } : {}
+            );
+            if (referencedMsg) {
+              replyToMessageId = referencedMsg._id;
+            }
+          }
+
           const newMsg = new Message({
             tenantId,
             conversationId: conversation._id,
@@ -928,6 +1003,8 @@ export class WhatsAppWebhookProcessor {
               status: 'received',
               timestamp: messageDate,
             },
+            context: inboundContext,
+            replyToMessageId,
           });
           await newMsg.save(session ? { session } : {});
           messageDoc = newMsg;
@@ -988,6 +1065,15 @@ export class WhatsAppWebhookProcessor {
         await this.testHooks.beforeTransactionCommit(claimId, messageId);
       }
 
+      // Guard: Stale worker fencing pre-commit check
+      if (!heartbeat.isActive() || !(await webhookClaimManager.isClaimActive(webhookEvent._id, claimId))) {
+        logger.warn(`⚠️ [WebhookProcessor] Fencing: Stale worker lost claim before commit for message ${messageId}. Aborting.`);
+        if (session && session.inTransaction()) {
+          await session.abortTransaction();
+        }
+        return;
+      }
+
       if (session && session.inTransaction()) {
         await session.commitTransaction();
       }
@@ -995,6 +1081,7 @@ export class WhatsAppWebhookProcessor {
         await session.endSession();
         session = undefined;
       }
+      heartbeat.resumeLedger();
 
       if (this.testHooks?.afterMessageCreateBeforeDownstream) {
         await this.testHooks.afterMessageCreateBeforeDownstream(claimId, messageId);
@@ -1009,10 +1096,100 @@ export class WhatsAppWebhookProcessor {
           logger.error('Assignment engine error on inbound message:', assignError);
         }
 
+        // Process response correlation & attribution
+        try {
+          await responseCorrelationService.processInboundResponse({
+            tenantId,
+            contact,
+            conversation,
+            messageDoc,
+          });
+        } catch (responseErr) {
+          logger.error('Response correlation error on inbound message:', responseErr);
+        }
+
+        // ----------------------------------------------------------------------
+        // DETERMINISTIC AUTOMATION ROUTING & PRECEDENCE BARRIER
+        // ----------------------------------------------------------------------
+        // 1. Check if the inbound message is an interactive button reply.
+        //    If a valid replyId exists, Interactive Experience routes the button click
+        //    with highest precedence, and Auto-Reply rules are bypassed so they do not
+        //    misinterpret button titles or payloads as arbitrary free text.
+        // 2. If the message is a plain text/content message:
+        //    Evaluate Auto-Reply rules first.
+        //    If an Auto-Reply rule triggered an automated text reply (SEND_REPLY) or has stopProcessing: true,
+        //    the message is already answered: suppress interactive welcome evaluation to prevent conflicting dual-replies.
+        //    If no Auto-Reply rule triggered an automated text reply, evaluate Interactive Experience trigger keywords.
+        // 3. Robust failure recovery: if downstream automation throws an unexpected operational error,
+        //    do NOT swallow it to mark the claim completed. Propagate to outer catch to fail the claim,
+        //    enabling durable retry recovery without silent permanent loss.
+        // ----------------------------------------------------------------------
+        const replyId = interactiveExperienceService.extractReplyId(rawMessage, messageDoc);
+
+        if (replyId) {
+          logger.info(`✨ [AutomationPrecedence] Inbound button reply detected ("${replyId}"). Routing directly to Interactive Experiences.`);
+          await interactiveExperienceService.processInboundExperience({
+            tenantId,
+            contact,
+            conversation,
+            messageDoc,
+            whatsappNumberId,
+            rawMessage,
+          });
+        } else {
+          // Inbound plain text or media message
+          const autoReplyResult = await autoReplyService.processInboundAutoReply({
+            tenantId,
+            contact,
+            conversation,
+            messageDoc,
+            whatsappNumberId,
+          });
+
+          const autoReplyDispatchedReply =
+            autoReplyResult?.triggered &&
+            Array.isArray(autoReplyResult.actionsExecuted) &&
+            autoReplyResult.actionsExecuted.includes('SEND_REPLY');
+
+          if (!autoReplyDispatchedReply) {
+            // No automated message reply was sent by AutoReply rules.
+            // Check if trigger keywords match an active Interactive Experience journey.
+            await interactiveExperienceService.processInboundExperience({
+              tenantId,
+              contact,
+              conversation,
+              messageDoc,
+              whatsappNumberId,
+              rawMessage,
+            });
+          } else {
+            logger.info(
+              `ℹ️ [AutomationPrecedence] Interactive welcome journey bypassed: AutoReply rule "${autoReplyResult?.ruleName}" already dispatched reply.`
+            );
+          }
+        }
+
+        // Resolve quoted message preview if referenced
+        let resolvedQuotedMsg: any = undefined;
+        if (messageDoc.context?.messageId || messageDoc.replyToMessageId) {
+          try {
+            resolvedQuotedMsg = await Message.findOne({
+              tenantId,
+              conversationId: conversation._id,
+              ...(messageDoc.replyToMessageId
+                ? { _id: messageDoc.replyToMessageId }
+                : { 'provider.messageId': messageDoc.context?.messageId }),
+            });
+          } catch {
+            // Safe fallback if resolution query fails
+          }
+        }
+
         // Emit realtime message event to tenant (strictly post-commit)
         inboxEventsService.emitToTenant(tenantId, 'message.received', {
           conversationId: String(conversation._id),
           messageId: String(messageDoc._id),
+          message: serializeMessage(messageDoc, resolvedQuotedMsg),
           direction: 'INBOUND',
           type: normalizedType,
         });
@@ -1020,6 +1197,8 @@ export class WhatsAppWebhookProcessor {
           conversationId: String(conversation._id),
           unreadCount: conversation.unreadCount,
           lastMessageAt: conversation.lastMessageAt,
+          isMarkedUnread: conversation.isMarkedUnread || false,
+          updatedAt: conversation.updatedAt,
         });
 
         const downstreamRecorded = await inboundLedgerService.recordDownstreamCompleted(messageId, claimId);
@@ -1080,6 +1259,8 @@ export class WhatsAppWebhookProcessor {
       if (options?.throwOnError) {
         throw processingError;
       }
+    } finally {
+      heartbeat.stop();
     }
   }
 }

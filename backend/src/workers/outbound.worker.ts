@@ -10,8 +10,10 @@ import {
 } from '../services/outbound/whatsappOutbound.service';
 import { OutboundEligibilityError } from '../services/outbound/outboundEligibility.service';
 import { WhatsAppCloudApiError } from '../services/whatsapp/whatsappCloudApi.service';
+import mongoose, { ClientSession } from 'mongoose';
 import { Campaign, CampaignRecipient, Contact, WhatsAppNumber } from '../models';
 import { whatsappAccountHealthService } from '../services/security/whatsappAccountHealth.service';
+import { inboundLedgerService } from '../services/webhook/inboundLedger.service';
 import { logger } from '../utils/logger';
 
 let outboundWorker: Worker<OutboundJobPayload, SendTextMessageResponse> | null = null;
@@ -27,6 +29,20 @@ export class RateLimitThrottledError extends Error {
     this.name = 'RateLimitThrottledError';
     this.retryAfterSec = retryAfterSec;
   }
+}
+
+export interface OutboundWorkerTestHooks {
+  simulateUnsupportedTransactions?: boolean;
+  simulateStartSessionFailure?: boolean;
+  simulateStartTransactionFailure?: boolean;
+  simulateOperationFailure?: boolean;
+  onSessionEnded?: () => void;
+}
+
+let testHooks: OutboundWorkerTestHooks | undefined;
+
+export function setOutboundWorkerTestHooks(hooks?: OutboundWorkerTestHooks): void {
+  testHooks = hooks;
 }
 
 /**
@@ -68,21 +84,57 @@ export async function processOutboundJob(
       if (campaign.status === 'CANCELLED') {
         logger.warn(`🚫 [OutboundWorker] Campaign ${campaign._id} is CANCELLED. Discarding job for contact ${data.contactId}.`);
         if (data.contactId) {
-          await CampaignRecipient.updateOne(
-            { tenantId: data.tenantId, campaignId: campaign._id, contactId: data.contactId },
-            {
-              $set: {
-                status: 'CANCELLED',
-                cancelledAt: new Date(),
-                reason: 'Campaign was cancelled before message was sent',
-                reasonCode: 'CAMPAIGN_CANCELLED',
+          const canTransact = !testHooks?.simulateUnsupportedTransactions && (await inboundLedgerService.supportsTransactions());
+          if (!canTransact) {
+            throw new Error(
+              'Transactions are not supported by the database topology. Multi-document campaign recipient and counter updates require replica-set transactions.'
+            );
+          }
+          let session: ClientSession;
+          try {
+            session = await mongoose.startSession();
+            session.startTransaction();
+          } catch (startErr: any) {
+            logger.error(`❌ [OutboundWorker] Cancel update transaction initialization failed: ${startErr?.message}`);
+            throw new Error(`Outbound cancel transaction initialization failed: ${startErr?.message}`);
+          }
+          try {
+            const updated = await CampaignRecipient.findOneAndUpdate(
+              {
+                tenantId: data.tenantId,
+                campaignId: campaign._id,
+                contactId: data.contactId,
+                status: { $in: ['QUEUED', 'PENDING', 'ELIGIBLE'] },
               },
+              {
+                $set: {
+                  status: 'CANCELLED',
+                  cancelledAt: new Date(),
+                  reason: 'Campaign was cancelled before message was sent',
+                  reasonCode: 'CAMPAIGN_CANCELLED',
+                },
+              },
+              { returnDocument: 'after', session }
+            );
+            if (updated) {
+              await Campaign.updateOne(
+                { _id: campaign._id, tenantId: data.tenantId },
+                { $inc: { 'counters.cancelled': 1, 'counters.queued': -1 } },
+                { session }
+              );
             }
-          );
-          await Campaign.updateOne(
-            { _id: campaign._id, tenantId: data.tenantId },
-            { $inc: { 'counters.cancelled': 1, 'counters.queued': -1 } }
-          );
+            if (session.inTransaction()) {
+              await session.commitTransaction();
+            }
+          } catch (cancelErr) {
+            if (session.inTransaction()) {
+              await session.abortTransaction().catch(() => {});
+            }
+            throw cancelErr;
+          } finally {
+            await session.endSession().catch(() => {});
+            testHooks?.onSessionEnded?.();
+          }
         }
         throw new UnrecoverableError('Campaign is CANCELLED. Outbound job discarded.');
       }
@@ -105,7 +157,12 @@ export async function processOutboundJob(
           logger.warn(`🚫 [OutboundWorker] Contact ${contact._id} opted out before dispatch. Marking unrecoverable.`);
           if (data.attemptContext?.campaignId) {
             await CampaignRecipient.updateOne(
-              { tenantId: data.tenantId, campaignId: data.attemptContext.campaignId, contactId: data.contactId },
+              {
+                tenantId: data.tenantId,
+                campaignId: data.attemptContext.campaignId,
+                contactId: data.contactId,
+                status: { $in: ['QUEUED', 'PENDING', 'ELIGIBLE'] },
+              },
               {
                 $set: {
                   status: 'EXCLUDED',
@@ -123,7 +180,12 @@ export async function processOutboundJob(
           logger.warn(`🚫 [OutboundWorker] Contact ${contact._id} lacks marketing consent at send-time. Marking unrecoverable.`);
           if (data.attemptContext?.campaignId) {
             await CampaignRecipient.updateOne(
-              { tenantId: data.tenantId, campaignId: data.attemptContext.campaignId, contactId: data.contactId },
+              {
+                tenantId: data.tenantId,
+                campaignId: data.attemptContext.campaignId,
+                contactId: data.contactId,
+                status: { $in: ['QUEUED', 'PENDING', 'ELIGIBLE'] },
+              },
               {
                 $set: {
                   status: 'EXCLUDED',
@@ -203,20 +265,92 @@ export async function processOutboundJob(
 
     // Update Campaign Recipient and Counters on success
     if (data.attemptContext?.campaignId && data.contactId) {
-      await CampaignRecipient.updateOne(
-        { tenantId: data.tenantId, campaignId: data.attemptContext.campaignId, contactId: data.contactId },
-        {
-          $set: {
-            status: 'SENT',
-            sentAt: new Date(),
-            providerMessageId: (result as any).providerMessageId || result.messageId,
-          },
+      const providerMessageId = (result as any).providerMessageId || result.messageId;
+      const canTransact = !testHooks?.simulateUnsupportedTransactions && (await inboundLedgerService.supportsTransactions());
+      if (!canTransact) {
+        throw new Error(
+          'Transactions are not supported by the database topology. Multi-document campaign recipient and counter updates require replica-set transactions.'
+        );
+      }
+
+      let session: ClientSession;
+      try {
+        if (testHooks?.simulateStartSessionFailure) {
+          throw new Error('Simulated startSession failure');
         }
-      );
-      await Campaign.updateOne(
-        { _id: data.attemptContext.campaignId, tenantId: data.tenantId },
-        { $inc: { 'counters.sent': 1, 'counters.queued': -1 } }
-      );
+        session = await mongoose.startSession();
+        if (testHooks?.simulateStartTransactionFailure) {
+          throw new Error('Simulated startTransaction failure');
+        }
+        session.startTransaction();
+      } catch (startErr: any) {
+        logger.error(`❌ [OutboundWorker] Transaction initialization failed: ${startErr?.message}`);
+        throw new Error(`Outbound transaction initialization failed: ${startErr?.message}`);
+      }
+
+      try {
+        // 1. Attempt canonical transition from QUEUED / PENDING / ELIGIBLE to SENT
+        const updatedToSent = await CampaignRecipient.findOneAndUpdate(
+          {
+            tenantId: data.tenantId,
+            campaignId: data.attemptContext.campaignId,
+            contactId: data.contactId,
+            status: { $in: ['QUEUED', 'PENDING', 'ELIGIBLE'] },
+          },
+          {
+            $set: {
+              status: 'SENT',
+              sentAt: new Date(),
+              providerMessageId,
+              'countersIncremented.sent': true,
+            },
+          },
+          { returnDocument: 'after', session }
+        );
+
+        if (updatedToSent) {
+          if (testHooks?.simulateOperationFailure) {
+            throw new Error('Simulated transaction operation failure');
+          }
+          // Canonical transition succeeded -> increment sent, decrement queued
+          await Campaign.updateOne(
+            { _id: data.attemptContext.campaignId, tenantId: data.tenantId },
+            { $inc: { 'counters.sent': 1, 'counters.queued': -1 } },
+            { session }
+          );
+        } else {
+          // Recipient was not in QUEUED/PENDING/ELIGIBLE.
+          // May have already advanced via an early status webhook (to SENT, DELIVERED, or READ).
+          // Idempotently persist providerMessageId without moving status backward or double-counting counters.
+          // Terminal/excluded states (FAILED, CANCELLED, EXCLUDED) will NOT match this query either.
+          await CampaignRecipient.updateOne(
+            {
+              tenantId: data.tenantId,
+              campaignId: data.attemptContext.campaignId,
+              contactId: data.contactId,
+              status: { $in: ['SENT', 'DELIVERED', 'READ', 'REPLIED'] },
+            },
+            {
+              $set: {
+                providerMessageId,
+              },
+            },
+            { session }
+          );
+        }
+
+        if (session.inTransaction()) {
+          await session.commitTransaction();
+        }
+      } catch (txErr: any) {
+        if (session.inTransaction()) {
+          await session.abortTransaction().catch(() => {});
+        }
+        throw txErr;
+      } finally {
+        await session.endSession().catch(() => {});
+        testHooks?.onSessionEnded?.();
+      }
     }
 
     return result;
@@ -227,24 +361,73 @@ export async function processOutboundJob(
         const isCancelled = err.message?.includes('CANCELLED');
         const isPaused = err instanceof RateLimitThrottledError || err.message?.includes('PAUSED');
         if (!isPaused) {
+          const canTransact = !testHooks?.simulateUnsupportedTransactions && (await inboundLedgerService.supportsTransactions());
+          if (!canTransact) {
+            throw new Error(
+              'Transactions are not supported by the database topology. Multi-document campaign recipient and counter updates require replica-set transactions.'
+            );
+          }
+
+          let session: ClientSession;
           try {
-            await CampaignRecipient.updateOne(
-              { tenantId: data.tenantId, campaignId: data.attemptContext.campaignId, contactId: data.contactId },
+            if (testHooks?.simulateStartSessionFailure) {
+              throw new Error('Simulated startSession failure');
+            }
+            session = await mongoose.startSession();
+            if (testHooks?.simulateStartTransactionFailure) {
+              throw new Error('Simulated startTransaction failure');
+            }
+            session.startTransaction();
+          } catch (startErr: any) {
+            logger.error(`❌ [OutboundWorker] Failure update transaction initialization failed: ${startErr?.message}`);
+            throw new Error(`Outbound failure transaction initialization failed: ${startErr?.message}`);
+          }
+
+          try {
+            // Only transition from QUEUED / PENDING / ELIGIBLE to FAILED / CANCELLED.
+            // Never regress an already SENT, DELIVERED, or READ recipient to FAILED.
+            const updated = await CampaignRecipient.findOneAndUpdate(
+              {
+                tenantId: data.tenantId,
+                campaignId: data.attemptContext.campaignId,
+                contactId: data.contactId,
+                status: { $in: ['QUEUED', 'PENDING', 'ELIGIBLE'] },
+              },
               {
                 $set: {
                   status: isCancelled ? 'CANCELLED' : 'FAILED',
                   failedAt: new Date(),
                   reason: err.message,
                   reasonCode: err.rule || (isCancelled ? 'CAMPAIGN_CANCELLED' : 'DISPATCH_FAILED'),
+                  'countersIncremented.failed': true,
                 },
+              },
+              { returnDocument: 'after', session }
+            );
+
+            if (updated) {
+              if (testHooks?.simulateOperationFailure) {
+                throw new Error('Simulated transaction operation failure');
               }
-            );
-            await Campaign.updateOne(
-              { _id: data.attemptContext.campaignId, tenantId: data.tenantId },
-              { $inc: { [isCancelled ? 'counters.cancelled' : 'counters.failed']: 1, 'counters.queued': -1 } }
-            );
+              await Campaign.updateOne(
+                { _id: data.attemptContext.campaignId, tenantId: data.tenantId },
+                { $inc: { [isCancelled ? 'counters.cancelled' : 'counters.failed']: 1, 'counters.queued': -1 } },
+                { session }
+              );
+            }
+
+            if (session.inTransaction()) {
+              await session.commitTransaction();
+            }
           } catch (e: any) {
+            if (session.inTransaction()) {
+              await session.abortTransaction().catch(() => {});
+            }
             logger.error(`❌ [OutboundWorker] Failed to update campaign recipient status: ${e.message}`);
+            throw e;
+          } finally {
+            await session.endSession().catch(() => {});
+            testHooks?.onSessionEnded?.();
           }
         }
       }

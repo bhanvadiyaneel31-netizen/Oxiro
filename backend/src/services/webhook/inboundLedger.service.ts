@@ -214,6 +214,7 @@ export class InboundLedgerService {
           contactUpdated: true,
           contactUpdatedAt: new Date(),
           contactId,
+          leaseExpiresAt: new Date(Date.now() + 30000),
         },
       },
       session ? { session } : {}
@@ -242,6 +243,7 @@ export class InboundLedgerService {
           conversationUpdated: true,
           conversationUpdatedAt: new Date(),
           conversationId,
+          leaseExpiresAt: new Date(Date.now() + 30000),
         },
       },
       session ? { session } : {}
@@ -273,6 +275,7 @@ export class InboundLedgerService {
           messageCreated: true,
           messageCreatedAt: new Date(),
           messageDocId: data.messageDocId,
+          leaseExpiresAt: new Date(Date.now() + 30000),
           ...(data.conversationId ? { conversationId: data.conversationId } : {}),
           ...(data.contactId ? { contactId: data.contactId } : {}),
         },

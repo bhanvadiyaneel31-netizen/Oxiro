@@ -53,11 +53,15 @@ export const verifyTransactionTopology = async (): Promise<boolean> => {
   return true;
 };
 
+export interface ConnectDatabaseOptions {
+  skipTopologyCheck?: boolean;
+}
+
 /**
  * Connects to MongoDB Atlas using Mongoose.
  * Fails safely if MONGODB_URI is missing or if connection fails.
  */
-export const connectDatabase = async (): Promise<void> => {
+export const connectDatabase = async (options?: ConnectDatabaseOptions): Promise<void> => {
   const mongoUri = process.env.MONGODB_URI;
 
   if (!mongoUri || mongoUri.trim() === '') {
@@ -73,7 +77,9 @@ export const connectDatabase = async (): Promise<void> => {
       autoCreate: process.env.NODE_ENV !== 'production',
     });
     logger.info('✅ MongoDB connected successfully');
-    await verifyTransactionTopology();
+    if (!options?.skipTopologyCheck) {
+      await verifyTransactionTopology();
+    }
   } catch (error) {
     logger.error('❌ MongoDB connection failed');
     if (process.env.NODE_ENV !== 'production') {

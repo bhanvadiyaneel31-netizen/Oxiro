@@ -11,7 +11,8 @@
     "test": "node scripts/run_dist_tests.js",
     "test:all": "node scripts/run_all_tests.js",
     "migrate:templates": "tsx scripts/migrate_template_indexes.ts",
-    "migrate:ledger": "tsx scripts/migrate_inbound_ledger_indexes.ts"
+    "migrate:ledger": "tsx scripts/migrate_inbound_ledger_indexes.ts",
+    "migrate:webhook-events": "tsx scripts/migrate_webhook_event_indexes.ts"
   },
   "keywords": [
     "whatsapp",
@@ -29,12 +30,14 @@
     "express": "^4.21.2",
     "helmet": "^8.0.0",
     "ioredis": "^6.0.0",
-    "mongoose": "^9.10.4"
+    "mongoose": "^9.10.4",
+    "multer": "^2.4.0"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",
     "@types/express": "^4.17.21",
     "@types/ioredis": "^4.28.10",
+    "@types/multer": "^2.3.0",
     "@types/node": "^22.10.2",
     "mongodb-memory-server": "^11.3.0",
     "tsx": "^4.19.2",

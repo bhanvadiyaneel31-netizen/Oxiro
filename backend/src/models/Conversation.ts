@@ -32,6 +32,8 @@ export interface IConversation extends Document {
   unreadInboundMessageIds?: string[];
   processedInboundMessageIds?: string[];
   lastReadAt?: Date | null;
+  isMarkedUnread?: boolean;
+  markedUnreadAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -140,6 +142,15 @@ const ConversationSchema = new Schema<IConversation>(
       type: Date,
       default: null,
     },
+    isMarkedUnread: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    markedUnreadAt: {
+      type: Date,
+      default: null,
+    },
   },
   {
     timestamps: true,
@@ -152,7 +163,9 @@ ConversationSchema.index({ tenantId: 1, whatsappNumberId: 1 });
 ConversationSchema.index({ tenantId: 1, status: 1, lastMessageAt: -1 });
 ConversationSchema.index({ tenantId: 1, assignedAgentId: 1, status: 1 });
 ConversationSchema.index({ tenantId: 1, assignmentStatus: 1, lastMessageAt: -1 });
+ConversationSchema.index({ tenantId: 1, lastMessageAt: -1, _id: -1 });
 ConversationSchema.index({ tenantId: 1, isBotPaused: 1, botPausedUntil: 1 });
+ConversationSchema.index({ tenantId: 1, isMarkedUnread: 1, lastMessageAt: -1 });
 
 
 export const Conversation =

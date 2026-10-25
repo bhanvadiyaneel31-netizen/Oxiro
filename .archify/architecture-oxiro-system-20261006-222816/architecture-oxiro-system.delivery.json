@@ -1,17 +1,17 @@
 {
   "schemaVersion": 1,
-  "receiptId": "689485e3-ec2e-4718-af59-d0ba4eb7d269",
+  "receiptId": "d1a7aefa-c615-4fba-82b8-2ca5260ed776",
   "status": "current",
   "command": "deliver",
   "type": "architecture",
   "input": "/Users/neelbhanvadiya/Documents/projects/Oxiro/.archify/architecture-oxiro-system-20261006-222816/candidate.json",
   "output": "/Users/neelbhanvadiya/Documents/projects/Oxiro/.archify/architecture-oxiro-system-20261006-222816/architecture-oxiro-system.html",
   "specification": {
-    "sha256": "668f4221381013691e9bc5dc25973d952f9e90457177fc41283ca679ee815e2e",
-    "bytes": 12564
+    "sha256": "5911f56f63f92e67d5610679cc098ccebf402c2d4a958b1e80438d1b3856cb33",
+    "bytes": 9281
   },
   "artifact": {
-    "sha256": "9758225972e0b0cec47f4d604c2b3e1949989c497abf811c3f8e1797cfc89690",
-    "bytes": 794395
+    "sha256": "40c5934e8f531d5127e17458c8ccfde2c026d8abdd4d17acc3236db90d8987be",
+    "bytes": 775950
   }
 }

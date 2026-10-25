@@ -15,13 +15,26 @@ export type TemplateStatus =
   | 'ARCHIVED'
   | 'DELETED';
 
-export type TemplateComponentType = 'HEADER' | 'BODY' | 'FOOTER' | 'BUTTONS';
+export type TemplateComponentType = 'HEADER' | 'BODY' | 'FOOTER' | 'BUTTONS' | 'CAROUSEL';
+
+export interface ITemplateCardComponent {
+  type: 'HEADER' | 'BODY' | 'BUTTONS';
+  format?: string;
+  text?: string;
+  buttons?: unknown[];
+  example?: unknown;
+}
+
+export interface ITemplateCard {
+  components: ITemplateCardComponent[];
+}
 
 export interface ITemplateComponent {
   type: TemplateComponentType;
   format?: string;
   text?: string;
   buttons?: unknown[];
+  cards?: ITemplateCard[];
   example?: unknown;
 }
 
@@ -70,16 +83,53 @@ export function computeTemplateVariableCount(components?: ITemplateComponent[]):
   return maxVar;
 }
 
+/**
+ * Renders template component text by substituting {{1}}, {{2}}, etc. with corresponding parameter values.
+ */
+export function renderTemplateText(
+  components?: Array<{ type: string; text?: string; format?: string }>,
+  parameters: string[] = []
+): string {
+  if (!Array.isArray(components) || components.length === 0) {
+    return '';
+  }
+
+  const parts: string[] = [];
+
+  for (const comp of components) {
+    if (
+      (comp.type === 'HEADER' && comp.format !== 'IMAGE' && comp.format !== 'VIDEO' && comp.format !== 'DOCUMENT') ||
+      comp.type === 'BODY' ||
+      comp.type === 'FOOTER'
+    ) {
+      if (comp.text && typeof comp.text === 'string') {
+        let text = comp.text;
+        text = text.replace(/\{\{(\d+)\}\}/g, (_match, digits) => {
+          const varNum = parseInt(digits, 10);
+          const val = parameters[varNum - 1];
+          return val !== undefined && val !== null ? String(val) : _match;
+        });
+        if (text.trim()) {
+          parts.push(text.trim());
+        }
+      }
+    }
+  }
+
+  return parts.join('\n\n');
+}
+
 const TemplateComponentSchema = new Schema<ITemplateComponent>(
   {
     type: {
       type: String,
-      enum: ['HEADER', 'BODY', 'FOOTER', 'BUTTONS'],
+      enum: ['HEADER', 'BODY', 'FOOTER', 'BUTTONS', 'CAROUSEL'],
       required: true,
     },
     format: { type: String, trim: true },
     text: { type: String },
     buttons: { type: [Schema.Types.Mixed], default: undefined },
+    cards: { type: [Schema.Types.Mixed], default: undefined },
     example: { type: Schema.Types.Mixed },
   },
   { _id: false }

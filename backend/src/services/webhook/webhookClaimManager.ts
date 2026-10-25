@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { Types } from 'mongoose';
 import { WebhookEvent, IWebhookEvent, WebhookProvider } from '../../models/WebhookEvent';
+import { inboundLedgerService } from './inboundLedger.service';
 import { logger } from '../../utils/logger';
 
 export type ClaimResult =
@@ -289,6 +290,100 @@ export class WebhookClaimManager {
 
     return Boolean(res);
   }
+
+  /**
+   * Creates an active InFlightHeartbeat controller that periodically extends
+   * the event lease (and optionally inbound ledger lease) during long-running processing.
+   *
+   * Guarantees:
+   * 1. Safe in-flight extension: Atomically validates claimId and unexpired lease.
+   * 2. Transaction conflict avoidance: pauseLedger / resumeLedger prevents write conflicts
+   *    on InboundMessageLedger while an active MongoDB transaction is executing.
+   * 3. Stale worker detection: Notifies onClaimLost and marks isActive() false if lease is lost.
+   * 4. Reliable cleanup: stop() halts all timers on completion, error, or shutdown.
+   */
+  public createHeartbeat(
+    eventId: Types.ObjectId | string,
+    claimId: string,
+    options?: InFlightHeartbeatOptions
+  ): InFlightHeartbeat {
+    const intervalMs = options?.intervalMs ?? 10000;
+    const extensionMs = options?.extensionMs ?? 30000;
+    const messageId = options?.messageId;
+    let timer: NodeJS.Timeout | null = null;
+    let isClaimActive = true;
+    let ledgerRenewalPaused = false;
+
+    const renew = async () => {
+      if (!isClaimActive) return;
+      try {
+        const renewed = await this.renewLease(eventId, claimId, extensionMs);
+        if (!renewed) {
+          isClaimActive = false;
+          if (options?.onClaimLost) {
+            try {
+              options.onClaimLost();
+            } catch (cbErr) {
+              logger.error('Error in onClaimLost callback:', cbErr);
+            }
+          }
+          if (timer) {
+            clearInterval(timer);
+            timer = null;
+          }
+          return;
+        }
+
+        // Renew ledger claim outside of transaction write blocks if messageId is supplied
+        if (messageId && !ledgerRenewalPaused) {
+          await inboundLedgerService.renewLedgerClaim(messageId, claimId, extensionMs).catch((ledgerErr) => {
+            logger.warn(`⚠️ [WebhookClaim] InboundLedger heartbeat renew error for ${messageId}: ${ledgerErr.message}`);
+          });
+        }
+      } catch (err: any) {
+        logger.warn(`⚠️ [WebhookClaim] Error during heartbeat lease renewal: ${err.message}`);
+      }
+    };
+
+    return {
+      start() {
+        if (timer) return;
+        timer = setInterval(renew, intervalMs);
+        timer.unref();
+      },
+      stop() {
+        if (timer) {
+          clearInterval(timer);
+          timer = null;
+        }
+      },
+      isActive() {
+        return isClaimActive;
+      },
+      pauseLedger() {
+        ledgerRenewalPaused = true;
+      },
+      resumeLedger() {
+        ledgerRenewalPaused = false;
+      },
+    };
+  }
+}
+
+export interface InFlightHeartbeatOptions {
+  intervalMs?: number;
+  extensionMs?: number;
+  messageId?: string;
+  onClaimLost?: () => void;
+}
+
+export interface InFlightHeartbeat {
+  start(): void;
+  stop(): void;
+  isActive(): boolean;
+  pauseLedger(): void;
+  resumeLedger(): void;
 }
 
 export const webhookClaimManager = new WebhookClaimManager();
+

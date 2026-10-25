@@ -655,31 +655,31 @@ test('▶ Phase 3A: WhatsApp Delivery Status Integration, SSE, and Campaign Anal
     }
   });
 
-  await t.test('7. Mock outbound without a token succeeds in explicit mock mode', async () => {
+  await t.test('7. Mock outbound with explicit tenant credentials succeeds in mock mode', async () => {
     const origMock = process.env.WHATSAPP_MOCK_OUTBOUND;
     process.env.WHATSAPP_MOCK_OUTBOUND = 'true';
 
-    // Tenant with account having NO accessToken
-    const noTokenAccount = await WhatsAppAccount.create({
+    // Tenant with account having explicit mock accessToken
+    const mockTokenAccount = await WhatsAppAccount.create({
       tenantId: tenantAId,
-      wabaId: `waba_notoken_${Date.now()}`,
+      wabaId: `waba_mock_${Date.now()}`,
       status: 'ACTIVE',
-      // accessToken omitted
+      accessToken: 'mock_tenant_token_phase3',
     });
 
-    const noTokenNumber = await WhatsAppNumber.create({
+    const mockTokenNumber = await WhatsAppNumber.create({
       tenantId: tenantAId,
-      whatsappAccountId: noTokenAccount._id,
-      phoneNumberId: `pn_notoken_${Date.now()}`,
+      whatsappAccountId: mockTokenAccount._id,
+      phoneNumberId: `pn_mock_${Date.now()}`,
       displayPhoneNumber: '+15550009999',
-      verifiedName: 'No Token Store',
+      verifiedName: 'Mock Token Store',
       status: 'ACTIVE',
     });
 
     await Conversation.create({
       tenantId: tenantAId,
       contactId: contactA._id,
-      whatsappNumberId: noTokenNumber._id,
+      whatsappNumberId: mockTokenNumber._id,
       status: 'OPEN',
       conversationWindowUntil: new Date(Date.now() + 86400000),
       lastInboundAt: new Date(),
@@ -688,7 +688,7 @@ test('▶ Phase 3A: WhatsApp Delivery Status Integration, SSE, and Campaign Anal
     try {
       const result = await whatsappOutboundService.sendTextMessage({
         tenantId: tenantAId,
-        whatsappNumberId: noTokenNumber._id,
+        whatsappNumberId: mockTokenNumber._id,
         to: contactA.phone,
         message: 'Mock outbound test message',
       });
@@ -701,10 +701,11 @@ test('▶ Phase 3A: WhatsApp Delivery Status Integration, SSE, and Campaign Anal
     }
   });
 
-  await t.test('8. Missing token rejection when mock mode is disabled', async () => {
+  await t.test('8. Missing token rejection even when global WHATSAPP_ACCESS_TOKEN is set', async () => {
     const origMock = process.env.WHATSAPP_MOCK_OUTBOUND;
     const origToken = process.env.WHATSAPP_ACCESS_TOKEN;
-    delete process.env.WHATSAPP_ACCESS_TOKEN;
+    // Set a global fallback token; strict isolation must NOT use it
+    process.env.WHATSAPP_ACCESS_TOKEN = 'global_developer_fallback_token_should_not_leak';
     process.env.WHATSAPP_MOCK_OUTBOUND = 'false';
 
     const noTokenAccount = await WhatsAppAccount.create({
@@ -729,15 +730,19 @@ test('▶ Phase 3A: WhatsApp Delivery Status Integration, SSE, and Campaign Anal
             tenantId: tenantBId,
             whatsappNumberId: noTokenNumber._id,
             to: '15553339999',
-            message: 'Should fail closed in production',
+            message: 'Should fail closed without global fallback',
           });
         },
         /WhatsApp access token is not configured for this account/,
-        'Must fail closed when credentials missing in non-mock mode'
+        'Must fail closed when credentials missing, never falling back to global token'
       );
     } finally {
       process.env.WHATSAPP_MOCK_OUTBOUND = origMock;
-      if (origToken) process.env.WHATSAPP_ACCESS_TOKEN = origToken;
+      if (origToken !== undefined) {
+        process.env.WHATSAPP_ACCESS_TOKEN = origToken;
+      } else {
+        delete process.env.WHATSAPP_ACCESS_TOKEN;
+      }
     }
   });
 });

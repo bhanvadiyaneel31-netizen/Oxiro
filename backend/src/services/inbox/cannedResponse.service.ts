@@ -3,7 +3,8 @@ import { CannedResponse, ICannedResponse } from '../../models/CannedResponse';
 import { logger } from '../../utils/logger';
 
 export interface CreateCannedResponseDto {
-  name: string;
+  name?: string;
+  title?: string;
   shortcut: string;
   content: string;
   category?: string;
@@ -12,6 +13,7 @@ export interface CreateCannedResponseDto {
 
 export interface UpdateCannedResponseDto {
   name?: string;
+  title?: string;
   shortcut?: string;
   content?: string;
   category?: string;
@@ -37,7 +39,8 @@ export class CannedResponseService {
   ): Promise<ICannedResponse> {
     const tenantObjectId = new Types.ObjectId(String(tenantId));
 
-    if (!dto.name || !dto.name.trim()) {
+    const resolvedName = (dto.name !== undefined ? dto.name : dto.title)?.trim();
+    if (!resolvedName) {
       throw new Error('Name is required');
     }
     if (!dto.shortcut || !dto.shortcut.trim()) {
@@ -60,7 +63,7 @@ export class CannedResponseService {
 
     const cannedResponse = await CannedResponse.create({
       tenantId: tenantObjectId,
-      name: dto.name.trim(),
+      name: resolvedName,
       shortcut: normalizedShortcut,
       content: dto.content.trim(),
       category: dto.category?.trim() || undefined,
@@ -106,9 +109,10 @@ export class CannedResponseService {
     }
 
     const updates: any = {};
-    if (dto.name !== undefined) {
-      if (!dto.name.trim()) throw new Error('Name cannot be empty');
-      updates.name = dto.name.trim();
+    const resolvedName = dto.name !== undefined ? dto.name : dto.title;
+    if (resolvedName !== undefined) {
+      if (!resolvedName.trim()) throw new Error('Name cannot be empty');
+      updates.name = resolvedName.trim();
     }
     if (dto.content !== undefined) {
       if (!dto.content.trim()) throw new Error('Content cannot be empty');

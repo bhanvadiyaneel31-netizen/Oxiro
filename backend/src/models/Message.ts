@@ -34,6 +34,21 @@ export interface IMessageTemplateInfo {
   name?: string;
   language?: string;
   parameters?: string[];
+  headerImage?: {
+    link?: string;
+    id?: string;
+  };
+  carouselCards?: any[];
+}
+
+export interface IMessageInteractiveInfo {
+  type?: string;
+  header?: string;
+  body?: string;
+  footer?: string;
+  buttons?: Array<{ id: string; title: string }>;
+  buttonReply?: { id: string; title: string };
+  listReply?: { id: string; title: string; description?: string };
 }
 
 export interface IMessageContent {
@@ -44,6 +59,7 @@ export interface IMessageContent {
   location?: IMessageLocation;
   contacts?: unknown[];
   template?: IMessageTemplateInfo;
+  interactive?: IMessageInteractiveInfo;
 }
 
 export interface IMessageProviderError {
@@ -62,6 +78,13 @@ export interface IMessageProvider {
   error?: IMessageProviderError;
 }
 
+export interface IMessageContext {
+  messageId?: string;
+  from?: string;
+  forwarded?: boolean;
+  frequentlyForwarded?: boolean;
+}
+
 export interface IMessage extends Document {
   _id: Types.ObjectId;
   tenantId: Types.ObjectId;
@@ -73,7 +96,11 @@ export interface IMessage extends Document {
   type: MessageType;
   content: IMessageContent;
   provider: IMessageProvider;
+  context?: IMessageContext;
+  replyToMessageId?: Types.ObjectId;
   idempotencyKey?: string;
+  source?: string;
+  agentId?: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -104,6 +131,14 @@ const MessageTemplateSchema = new Schema<IMessageTemplateInfo>(
     name: { type: String, trim: true },
     language: { type: String, trim: true },
     parameters: { type: [String], default: undefined },
+    headerImage: {
+      type: Schema.Types.Mixed,
+      default: undefined,
+    },
+    carouselCards: {
+      type: Schema.Types.Mixed,
+      default: undefined,
+    },
   },
   { _id: false }
 );
@@ -117,6 +152,7 @@ const MessageContentSchema = new Schema<IMessageContent>(
     location: { type: MessageLocationSchema },
     contacts: { type: [Schema.Types.Mixed], default: undefined },
     template: { type: MessageTemplateSchema },
+    interactive: { type: Schema.Types.Mixed, default: undefined },
   },
   { _id: false }
 );
@@ -139,6 +175,16 @@ const MessageProviderSchema = new Schema<IMessageProvider>(
     timestamp: { type: Date },
     statusTimestamp: { type: Date },
     error: { type: MessageProviderErrorSchema },
+  },
+  { _id: false }
+);
+
+const MessageContextSchema = new Schema<IMessageContext>(
+  {
+    messageId: { type: String, trim: true },
+    from: { type: String, trim: true },
+    forwarded: { type: Boolean },
+    frequentlyForwarded: { type: Boolean },
   },
   { _id: false }
 );
@@ -206,10 +252,28 @@ const MessageSchema = new Schema<IMessage>(
       type: MessageProviderSchema,
       default: () => ({}),
     },
+    context: {
+      type: MessageContextSchema,
+      default: undefined,
+    },
+    replyToMessageId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Message',
+      sparse: true,
+    },
     idempotencyKey: {
       type: String,
       trim: true,
       index: true,
+      sparse: true,
+    },
+    source: {
+      type: String,
+      trim: true,
+    },
+    agentId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Agent',
       sparse: true,
     },
   },
@@ -228,7 +292,11 @@ MessageSchema.index(
   { tenantId: 1, 'provider.name': 1, 'provider.messageId': 1 },
   { unique: true, sparse: true }
 );
+MessageSchema.index({ tenantId: 1, 'context.messageId': 1 }, { sparse: true });
+MessageSchema.index({ tenantId: 1, conversationId: 1, replyToMessageId: 1 }, { sparse: true });
 MessageSchema.index({ tenantId: 1, idempotencyKey: 1 }, { sparse: true });
+MessageSchema.index({ tenantId: 1, campaignId: 1, createdAt: -1 }, { sparse: true });
+MessageSchema.index({ tenantId: 1, createdAt: -1 });
 
 export const Message =
   mongoose.models.Message || mongoose.model<IMessage>('Message', MessageSchema);

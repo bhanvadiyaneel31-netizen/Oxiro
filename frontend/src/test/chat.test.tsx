@@ -23,6 +23,7 @@ const mockConversation: Conversation = {
   status: 'OPEN',
   assignmentStatus: 'UNASSIGNED',
   unreadCount: 0,
+  conversationWindowUntil: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
   createdAt: new Date().toISOString(),
   updatedAt: new Date().toISOString(),
 };
@@ -145,4 +146,128 @@ describe('Chat Panel & Message Thread (ChatPanel)', () => {
     fireEvent.click(screen.getByRole('button', { name: /resolve/i }));
     expect(onResolve).toHaveBeenCalledTimes(1);
   });
+
+  it('renders "Load older messages" button when hasMoreMessages is true and triggers callback', () => {
+    const onLoadOlderMessages = vi.fn();
+
+    render(
+      <ChatPanel
+        conversation={mockConversation}
+        messages={mockMessages}
+        isLoadingMessages={false}
+        hasMoreMessages={true}
+        onLoadOlderMessages={onLoadOlderMessages}
+        onSendMessage={vi.fn()}
+        onAssignToMe={vi.fn()}
+        onUnassign={vi.fn()}
+        onResolve={vi.fn()}
+        onReopen={vi.fn()}
+      />
+    );
+
+    const loadMoreBtn = screen.getByRole('button', { name: /load older messages/i });
+    expect(loadMoreBtn).toBeInTheDocument();
+
+    fireEvent.click(loadMoreBtn);
+    expect(onLoadOlderMessages).toHaveBeenCalledTimes(1);
+  });
+
+  it('displays loading indicator when isLoadingOlderMessages is true', () => {
+    render(
+      <ChatPanel
+        conversation={mockConversation}
+        messages={mockMessages}
+        isLoadingMessages={false}
+        hasMoreMessages={true}
+        isLoadingOlderMessages={true}
+        onSendMessage={vi.fn()}
+        onAssignToMe={vi.fn()}
+        onUnassign={vi.fn()}
+        onResolve={vi.fn()}
+        onReopen={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText(/loading older messages\.\.\./i)).toBeInTheDocument();
+  });
+
+  it('displays error banner and retry button when olderMessagesError is provided', () => {
+    const onLoadOlderMessages = vi.fn();
+
+    render(
+      <ChatPanel
+        conversation={mockConversation}
+        messages={mockMessages}
+        isLoadingMessages={false}
+        hasMoreMessages={true}
+        olderMessagesError="Network timeout loading history"
+        onLoadOlderMessages={onLoadOlderMessages}
+        onSendMessage={vi.fn()}
+        onAssignToMe={vi.fn()}
+        onUnassign={vi.fn()}
+        onResolve={vi.fn()}
+        onReopen={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText('Network timeout loading history')).toBeInTheDocument();
+    const retryBtn = screen.getByRole('button', { name: /retry loading older messages/i });
+    expect(retryBtn).toBeInTheDocument();
+
+    fireEvent.click(retryBtn);
+    expect(onLoadOlderMessages).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders "Beginning of conversation history" when hasMoreMessages is false and messages exist', () => {
+    render(
+      <ChatPanel
+        conversation={mockConversation}
+        messages={mockMessages}
+        isLoadingMessages={false}
+        hasMoreMessages={false}
+        onSendMessage={vi.fn()}
+        onAssignToMe={vi.fn()}
+        onUnassign={vi.fn()}
+        onResolve={vi.fn()}
+        onReopen={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText(/beginning of conversation history/i)).toBeInTheDocument();
+  });
+
+  it('displays Jump to latest button when scrolled up from bottom and handles click', () => {
+    const { container } = render(
+      <ChatPanel
+        conversation={mockConversation}
+        messages={mockMessages}
+        isLoadingMessages={false}
+        onSendMessage={vi.fn()}
+        onAssignToMe={vi.fn()}
+        onUnassign={vi.fn()}
+        onResolve={vi.fn()}
+        onReopen={vi.fn()}
+      />
+    );
+
+    const scrollArea = container.querySelector('.messages-scroll-area') as HTMLDivElement;
+    expect(scrollArea).toBeInTheDocument();
+
+    // Mock scrollTo on HTMLElement
+    scrollArea.scrollTo = vi.fn();
+
+    // Simulate scrolled up (distance from bottom > 80px)
+    Object.defineProperty(scrollArea, 'scrollTop', { value: 100, configurable: true, writable: true });
+    Object.defineProperty(scrollArea, 'scrollHeight', { value: 1000, configurable: true, writable: true });
+    Object.defineProperty(scrollArea, 'clientHeight', { value: 400, configurable: true, writable: true });
+
+    fireEvent.scroll(scrollArea);
+
+    const jumpBtn = screen.getByRole('button', { name: /jump to latest/i });
+    expect(jumpBtn).toBeInTheDocument();
+
+    fireEvent.click(jumpBtn);
+    expect(scrollArea.scrollTo).toHaveBeenCalledWith({ top: 1000, behavior: 'smooth' });
+  });
 });
+

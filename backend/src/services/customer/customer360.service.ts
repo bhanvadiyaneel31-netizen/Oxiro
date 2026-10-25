@@ -278,7 +278,7 @@ export class Customer360Service {
       CampaignRecipient.countDocuments({
         tenantId: tenantObjectId,
         contactId: contactObjectId,
-        status: { $in: ['SENT', 'DELIVERED', 'READ'] },
+        status: { $in: ['SENT', 'DELIVERED', 'READ', 'REPLIED'] },
       }),
 
       // Recent Activity (top 5 timeline events)

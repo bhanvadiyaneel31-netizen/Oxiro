@@ -174,9 +174,17 @@ export class TemplateSyncService {
       throw new TemplateSyncError(`WhatsAppAccount ${account._id} is missing wabaId`, 400, 'MISSING_WABA_ID');
     }
 
-    const accessToken =
-      account.getDecryptedAccessToken() ||
-      (process.env.NODE_ENV !== 'production' ? process.env.WHATSAPP_ACCESS_TOKEN : undefined);
+    let accessToken: string;
+    try {
+      accessToken = account.getDecryptedAccessToken();
+    } catch (decryptErr: any) {
+      logger.error(`[TemplateSync] Failed to decrypt accessToken for tenant ${tenantId}, account ${account._id}`);
+      throw new TemplateSyncError(
+        'WhatsApp access token could not be decrypted for this account. Please reconnect via Embedded Signup.',
+        400,
+        'MISSING_ACCESS_TOKEN'
+      );
+    }
 
     if (!accessToken || accessToken.trim() === '') {
       throw new TemplateSyncError(
@@ -259,11 +267,12 @@ export class TemplateSyncService {
         status,
         providerTemplateId: tpl.id,
         wabaId,
-        components: (tpl.components || []).map((c) => ({
+        components: (tpl.components || []).map((c: any) => ({
           type: c.type,
           format: c.format,
           text: c.text,
           buttons: c.buttons,
+          cards: c.cards,
           example: c.example,
         })),
         variableCount,

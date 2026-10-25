@@ -9,6 +9,7 @@ import {
 } from '../utils/crypto';
 import { logger } from '../utils/logger';
 import { env } from '../config/env';
+import { billingService } from '../services/billing/billing.service';
 
 /**
  * ============================================================================
@@ -68,6 +69,16 @@ export async function register(req: Request, res: Response): Promise<void> {
     });
 
     const tenantId = tenant._id;
+
+    // Idempotently provision initial trial subscription (non-blocking on transient errors)
+    try {
+      await billingService.provisionTrialSubscription(tenantId, tenant.createdAt);
+    } catch (billingErr: any) {
+      logger.warn('Initial trial subscription provisioning deferred or failed during signup', {
+        tenantId: tenantId.toString(),
+        error: billingErr?.message,
+      });
+    }
 
     // Check for duplicate email in this newly created tenant (sanity check)
     const existingUser = await User.findOne({ tenantId, email: normalizedEmail });

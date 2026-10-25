@@ -67,6 +67,7 @@ export interface ICampaignCounters {
   sent: number;
   delivered?: number;
   read?: number;
+  replied?: number;
   failed: number;
   cancelled: number;
 }
@@ -125,10 +126,14 @@ export interface ICampaign extends Document {
   sentCount?: number;
   deliveredCount?: number;
   readCount?: number;
+  repliedCount?: number;
   failedCount?: number;
   cancelledCount?: number;
   auditTrail: ICampaignAuditEvent[];
   dispatchLease?: ICampaignDispatchLease;
+  lastReconciledAt?: Date;
+  reconciliationFailures?: number;
+  reconciliationError?: string;
   createdBy?: string;
   updatedBy?: string;
   createdAt: Date;
@@ -208,6 +213,7 @@ const CampaignCountersSchema = new Schema<ICampaignCounters>(
     sent: { type: Number, default: 0 },
     delivered: { type: Number, default: 0 },
     read: { type: Number, default: 0 },
+    replied: { type: Number, default: 0 },
     failed: { type: Number, default: 0 },
     cancelled: { type: Number, default: 0 },
   },
@@ -365,6 +371,7 @@ const CampaignSchema = new Schema<ICampaign>(
     sentCount: { type: Number, default: 0 },
     deliveredCount: { type: Number, default: 0 },
     readCount: { type: Number, default: 0 },
+    repliedCount: { type: Number, default: 0 },
     failedCount: { type: Number, default: 0 },
     cancelledCount: { type: Number, default: 0 },
     auditTrail: {
@@ -375,6 +382,9 @@ const CampaignSchema = new Schema<ICampaign>(
       type: CampaignDispatchLeaseSchema,
       default: undefined,
     },
+    lastReconciledAt: { type: Date },
+    reconciliationFailures: { type: Number, default: 0 },
+    reconciliationError: { type: String, trim: true },
     createdBy: { type: String, trim: true },
     updatedBy: { type: String, trim: true },
   },
@@ -392,6 +402,8 @@ CampaignSchema.index({ tenantId: 1, 'schedule.scheduledAt': 1 });
 CampaignSchema.index({ status: 1, 'schedule.scheduledAt': 1 });
 CampaignSchema.index({ status: 1, graceUntil: 1 });
 CampaignSchema.index({ status: 1, 'dispatchLease.expiresAt': 1 });
+CampaignSchema.index({ status: 1, updatedAt: -1 });
+CampaignSchema.index({ status: 1, lastReconciledAt: 1 });
 
 export const Campaign =
   mongoose.models.Campaign || mongoose.model<ICampaign>('Campaign', CampaignSchema);

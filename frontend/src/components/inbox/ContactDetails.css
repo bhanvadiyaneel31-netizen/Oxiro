@@ -1,12 +1,32 @@
 .contact-details-sidebar {
   width: 320px;
-  height: 100vh;
+  height: 100%;
+  max-height: 100%;
+  min-height: 0;
   background-color: var(--bg-secondary);
   border-left: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   overflow-y: auto;
+  overflow-x: hidden;
   flex-shrink: 0;
+}
+
+.contact-details-sidebar::-webkit-scrollbar {
+  width: 6px;
+}
+
+.contact-details-sidebar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.contact-details-sidebar::-webkit-scrollbar-thumb {
+  background: var(--border-subtle);
+  border-radius: 3px;
+}
+
+.contact-details-sidebar::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
 }
 
 .details-header {
@@ -17,6 +37,7 @@
   flex-direction: column;
   align-items: center;
   gap: 0.5rem;
+  flex-shrink: 0;
 }
 
 .details-avatar {
@@ -31,17 +52,21 @@
   font-weight: 700;
   color: white;
   box-shadow: 0 4px 12px rgba(16, 185, 129, 0.25);
+  flex-shrink: 0;
 }
 
 .details-name {
   font-size: 1.05rem;
   font-weight: 700;
   color: var(--text-main);
+  word-break: break-word;
+  max-width: 100%;
 }
 
 .details-phone {
   font-size: 0.85rem;
   color: var(--text-secondary);
+  word-break: break-word;
 }
 
 .details-section {
@@ -50,6 +75,12 @@
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
+  flex-shrink: 0;
+}
+
+.contact-details-sidebar .details-section:last-child {
+  border-bottom: none;
+  padding-bottom: 2.5rem;
 }
 
 .section-title {
@@ -83,6 +114,7 @@
 .info-value {
   color: var(--text-main);
   font-weight: 500;
+  word-break: break-word;
 }
 
 .notes-container {
@@ -107,6 +139,7 @@
   justify-content: space-between;
   font-size: 0.72rem;
   color: var(--text-muted);
+  gap: 0.5rem;
 }
 
 .note-body {
@@ -128,4 +161,239 @@
   font-size: 0.82rem;
   padding: 0.5rem 0.65rem;
   resize: none;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-primary);
+  color: var(--text-main);
+}
+
+.note-textarea:focus {
+  outline: none;
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.2);
+}
+
+@media (max-width: 1200px) {
+  .contact-details-sidebar {
+    width: 280px;
+  }
+}
+
+/* Stage Selector Control */
+.stage-selector-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.stage-control-wrapper {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.stage-select-input {
+  font-size: 0.78rem;
+  font-weight: 500;
+  padding: 0.25rem 0.6rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-tertiary);
+  color: var(--text-main);
+  cursor: pointer;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.stage-select-input:hover:not(:disabled) {
+  border-color: var(--accent-primary);
+}
+
+.stage-select-input:focus {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.2);
+}
+
+.stage-select-input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.stage-error-banner {
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  color: #ef4444;
+  font-size: 0.72rem;
+  padding: 0.35rem 0.55rem;
+  border-radius: var(--radius-sm);
+  margin-top: 0.4rem;
+  word-break: break-word;
+}
+
+/* Follow-Up Section & Card Styles */
+.followup-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.followup-alert {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.4rem 0.6rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.74rem;
+}
+
+.alert-error {
+  background: rgba(239, 68, 68, 0.12);
+  color: #ef4444;
+  border: 1px solid rgba(239, 68, 68, 0.3);
+}
+
+.followup-create-form {
+  background-color: var(--bg-tertiary);
+  padding: 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.form-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.form-control {
+  font-size: 0.78rem;
+  padding: 0.35rem 0.5rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-primary);
+  color: var(--text-main);
+  outline: none;
+}
+
+.form-control:focus {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.2);
+}
+
+.followup-empty-state {
+  text-align: center;
+  padding: 1.25rem 0.5rem;
+  color: var(--text-muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.followup-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.followup-card {
+  padding: 0.65rem 0.75rem;
+  background-color: var(--bg-tertiary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  transition: border-color 0.15s ease;
+}
+
+.followup-card-overdue {
+  border-left: 3px solid #ef4444;
+}
+
+.followup-card-terminal {
+  opacity: 0.65;
+}
+
+.followup-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+}
+
+.followup-badges {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+}
+
+.followup-due-time {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  white-space: nowrap;
+}
+
+.followup-title {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-main);
+  word-break: break-word;
+}
+
+.followup-desc {
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.followup-agent {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.followup-reschedule-box {
+  margin-top: 0.35rem;
+  padding: 0.5rem;
+  background: var(--bg-primary);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.followup-card-actions {
+  display: flex;
+  gap: 0.35rem;
+  margin-top: 0.25rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.btn-xs {
+  font-size: 0.7rem;
+  padding: 0.2rem 0.45rem;
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  cursor: pointer;
 }

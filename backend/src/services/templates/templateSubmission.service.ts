@@ -229,9 +229,17 @@ export class TemplateSubmissionService {
     }
 
     // 6. Decrypt Access Token Server-Side (bound to tenant AAD)
-    const accessToken =
-      account.getDecryptedAccessToken() ||
-      (process.env.NODE_ENV !== 'production' ? process.env.WHATSAPP_ACCESS_TOKEN : undefined);
+    let accessToken: string;
+    try {
+      accessToken = account.getDecryptedAccessToken();
+    } catch (decryptErr: any) {
+      logger.error(`[TemplateSubmission] Failed to decrypt accessToken for tenant: ${tenantId}, account: ${account._id}`);
+      throw new TemplateSubmissionError(
+        'WhatsApp access token could not be decrypted for this account. Please reconnect via Embedded Signup.',
+        400,
+        'MISSING_ACCESS_TOKEN'
+      );
+    }
 
     if (!accessToken || accessToken.trim() === '') {
       throw new TemplateSubmissionError(

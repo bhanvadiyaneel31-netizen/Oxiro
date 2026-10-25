@@ -35,12 +35,20 @@ export const CannedResponsesModal: React.FC<CannedResponsesModalProps> = ({
 
   if (!isOpen) return null;
 
-  const filtered = responses.filter(
-    (r) =>
-      r.shortcut?.toLowerCase().includes(search.toLowerCase()) ||
-      r.title?.toLowerCase().includes(search.toLowerCase()) ||
-      r.content?.toLowerCase().includes(search.toLowerCase())
-  );
+  const getDisplayName = (r: CannedResponse) => r.name || r.title || 'Untitled';
+
+  const formatShortcut = (shortcut: string) =>
+    shortcut.startsWith('/') ? shortcut : `/${shortcut}`;
+
+  const filtered = responses.filter((r) => {
+    const q = search.toLowerCase().trim();
+    if (!q) return true;
+    const nameMatch = getDisplayName(r).toLowerCase().includes(q);
+    const shortcutMatch = r.shortcut?.toLowerCase().includes(q);
+    const contentMatch = r.content?.toLowerCase().includes(q);
+    const categoryMatch = r.category?.toLowerCase().includes(q);
+    return nameMatch || shortcutMatch || contentMatch || categoryMatch;
+  });
 
   return (
     <div
@@ -134,7 +142,7 @@ export const CannedResponsesModal: React.FC<CannedResponsesModalProps> = ({
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.25rem' }}>
                   <span style={{ fontWeight: 600, fontSize: '0.88rem', color: 'var(--text-main)' }}>
-                    {item.title}
+                    {getDisplayName(item)}
                   </span>
                   <span
                     style={{
@@ -146,7 +154,7 @@ export const CannedResponsesModal: React.FC<CannedResponsesModalProps> = ({
                       color: 'var(--accent-wa)',
                     }}
                   >
-                    /{item.shortcut}
+                    {formatShortcut(item.shortcut)}
                   </span>
                 </div>
                 <p style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', margin: 0, lineHeight: 1.4 }}>

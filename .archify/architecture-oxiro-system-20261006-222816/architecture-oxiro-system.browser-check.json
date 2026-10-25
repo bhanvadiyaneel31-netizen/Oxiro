@@ -6,11 +6,11 @@
   "status": "pass",
   "visualReview": "not-requested",
   "provenance": "current",
-  "deliveryReceiptId": "689485e3-ec2e-4718-af59-d0ba4eb7d269",
+  "deliveryReceiptId": "d1a7aefa-c615-4fba-82b8-2ca5260ed776",
   "artifact": {
     "path": "/Users/neelbhanvadiya/Documents/projects/Oxiro/.archify/architecture-oxiro-system-20261006-222816/architecture-oxiro-system.html",
-    "sha256": "9758225972e0b0cec47f4d604c2b3e1949989c497abf811c3f8e1797cfc89690",
-    "bytes": 794395
+    "sha256": "40c5934e8f531d5127e17458c8ccfde2c026d8abdd4d17acc3236db90d8987be",
+    "bytes": 775950
   },
   "state": {
     "detail": "read",
@@ -47,19 +47,21 @@
           "bodyPaddingPx": 12,
           "headerPx": 52,
           "diagramChromePx": 78,
-          "svgPx": 531,
+          "svgPx": 517,
           "cardsPx": 0,
-          "viewBoxHeight": 598
+          "viewBoxHeight": 528
         },
-        "viewBoxWidth": 1515,
-        "minimumProjectedNodeTextPx": 7.107590759075908,
-        "minimumProjectedNonEdgeTextPx": 7.107590759075908,
-        "minimumProjectedEdgeTextPx": 7.107590759075908,
-        "minimumProjectedNodeText": "Meta WhatsApp Cloud",
-        "minimumProjectedNodeTextDetail": "primary",
+        "viewBoxWidth": 1375,
+        "minimumProjectedNodeTextPx": 7.831272727272728,
+        "minimumProjectedNonEdgeTextPx": 8.027054545454545,
+        "minimumProjectedEdgeTextPx": 7.831272727272728,
+        "minimumProjectedNodeText": "uses dashboard",
+        "minimumProjectedNodeTextDetail": "edge",
         "minimumProjectedNodeTextOwner": {
-          "kind": "node",
-          "id": "meta_platform"
+          "kind": "edge",
+          "id": "user-to-frontend",
+          "from": "user_member",
+          "to": "frontend_app"
         },
         "minimumRequiredNodeTextPx": 6,
         "readabilityOk": true,
@@ -97,19 +99,21 @@
           "bodyPaddingPx": 64,
           "headerPx": 60,
           "diagramChromePx": 84,
-          "svgPx": 594,
+          "svgPx": 578,
           "cardsPx": 0,
-          "viewBoxHeight": 598
+          "viewBoxHeight": 528
         },
-        "viewBoxWidth": 1515,
-        "minimumProjectedNodeTextPx": 7.952475247524752,
-        "minimumProjectedNonEdgeTextPx": 7.952475247524752,
-        "minimumProjectedEdgeTextPx": 7.952475247524752,
-        "minimumProjectedNodeText": "Meta WhatsApp Cloud",
-        "minimumProjectedNodeTextDetail": "primary",
+        "viewBoxWidth": 1375,
+        "minimumProjectedNodeTextPx": 8,
+        "minimumProjectedNonEdgeTextPx": 8.2,
+        "minimumProjectedEdgeTextPx": 8,
+        "minimumProjectedNodeText": "uses dashboard",
+        "minimumProjectedNodeTextDetail": "edge",
         "minimumProjectedNodeTextOwner": {
-          "kind": "node",
-          "id": "meta_platform"
+          "kind": "edge",
+          "id": "user-to-frontend",
+          "from": "user_member",
+          "to": "frontend_app"
         },
         "minimumRequiredNodeTextPx": 6,
         "readabilityOk": true,
@@ -147,19 +151,21 @@
           "bodyPaddingPx": 64,
           "headerPx": 60,
           "diagramChromePx": 84,
-          "svgPx": 721,
+          "svgPx": 701,
           "cardsPx": 0,
-          "viewBoxHeight": 598
+          "viewBoxHeight": 528
         },
-        "viewBoxWidth": 1515,
+        "viewBoxWidth": 1375,
         "minimumProjectedNodeTextPx": 8,
-        "minimumProjectedNonEdgeTextPx": 8,
+        "minimumProjectedNonEdgeTextPx": 8.2,
         "minimumProjectedEdgeTextPx": 8,
-        "minimumProjectedNodeText": "Meta WhatsApp Cloud",
-        "minimumProjectedNodeTextDetail": "primary",
+        "minimumProjectedNodeText": "uses dashboard",
+        "minimumProjectedNodeTextDetail": "edge",
         "minimumProjectedNodeTextOwner": {
-          "kind": "node",
-          "id": "meta_platform"
+          "kind": "edge",
+          "id": "user-to-frontend",
+          "from": "user_member",
+          "to": "frontend_app"
         },
         "minimumRequiredNodeTextPx": 6,
         "readabilityOk": true,
@@ -197,19 +203,21 @@
           "bodyPaddingPx": 64,
           "headerPx": 68,
           "diagramChromePx": 94,
-          "svgPx": 738,
+          "svgPx": 718,
           "cardsPx": 0,
-          "viewBoxHeight": 598
+          "viewBoxHeight": 528
         },
-        "viewBoxWidth": 1515,
+        "viewBoxWidth": 1375,
         "minimumProjectedNodeTextPx": 8,
-        "minimumProjectedNonEdgeTextPx": 8,
+        "minimumProjectedNonEdgeTextPx": 8.2,
         "minimumProjectedEdgeTextPx": 8,
-        "minimumProjectedNodeText": "Meta WhatsApp Cloud",
-        "minimumProjectedNodeTextDetail": "primary",
+        "minimumProjectedNodeText": "uses dashboard",
+        "minimumProjectedNodeTextDetail": "edge",
         "minimumProjectedNodeTextOwner": {
-          "kind": "node",
-          "id": "meta_platform"
+          "kind": "edge",
+          "id": "user-to-frontend",
+          "from": "user_member",
+          "to": "frontend_app"
         },
         "minimumRequiredNodeTextPx": 6,
         "readabilityOk": true,
@@ -300,19 +308,21 @@
           "bodyPaddingPx": 12,
           "headerPx": 52,
           "diagramChromePx": 78,
-          "svgPx": 531,
+          "svgPx": 517,
           "cardsPx": 0,
-          "viewBoxHeight": 598
+          "viewBoxHeight": 528
         },
-        "viewBoxWidth": 1515,
-        "minimumProjectedNodeTextPx": 7.107590759075908,
-        "minimumProjectedNonEdgeTextPx": 7.107590759075908,
-        "minimumProjectedEdgeTextPx": 7.107590759075908,
-        "minimumProjectedNodeText": "Meta WhatsApp Cloud",
-        "minimumProjectedNodeTextDetail": "primary",
+        "viewBoxWidth": 1375,
+        "minimumProjectedNodeTextPx": 7.831272727272728,
+        "minimumProjectedNonEdgeTextPx": 8.027054545454545,
+        "minimumProjectedEdgeTextPx": 7.831272727272728,
+        "minimumProjectedNodeText": "uses dashboard",
+        "minimumProjectedNodeTextDetail": "edge",
         "minimumProjectedNodeTextOwner": {
-          "kind": "node",
-          "id": "meta_platform"
+          "kind": "edge",
+          "id": "user-to-frontend",
+          "from": "user_member",
+          "to": "frontend_app"
         },
         "minimumRequiredNodeTextPx": 6,
         "readabilityOk": true,
@@ -350,19 +360,21 @@
           "bodyPaddingPx": 64,
           "headerPx": 60,
           "diagramChromePx": 84,
-          "svgPx": 594,
+          "svgPx": 578,
           "cardsPx": 0,
-          "viewBoxHeight": 598
+          "viewBoxHeight": 528
         },
-        "viewBoxWidth": 1515,
-        "minimumProjectedNodeTextPx": 7.952475247524752,
-        "minimumProjectedNonEdgeTextPx": 7.952475247524752,
-        "minimumProjectedEdgeTextPx": 7.952475247524752,
-        "minimumProjectedNodeText": "Meta WhatsApp Cloud",
-        "minimumProjectedNodeTextDetail": "primary",
+        "viewBoxWidth": 1375,
+        "minimumProjectedNodeTextPx": 8,
+        "minimumProjectedNonEdgeTextPx": 8.2,
+        "minimumProjectedEdgeTextPx": 8,
+        "minimumProjectedNodeText": "uses dashboard",
+        "minimumProjectedNodeTextDetail": "edge",
         "minimumProjectedNodeTextOwner": {
-          "kind": "node",
-          "id": "meta_platform"
+          "kind": "edge",
+          "id": "user-to-frontend",
+          "from": "user_member",
+          "to": "frontend_app"
         },
         "minimumRequiredNodeTextPx": 6,
         "readabilityOk": true,
@@ -400,19 +412,21 @@
           "bodyPaddingPx": 64,
           "headerPx": 60,
           "diagramChromePx": 84,
-          "svgPx": 721,
+          "svgPx": 701,
           "cardsPx": 0,
-          "viewBoxHeight": 598
+          "viewBoxHeight": 528
         },
-        "viewBoxWidth": 1515,
+        "viewBoxWidth": 1375,
         "minimumProjectedNodeTextPx": 8,
-        "minimumProjectedNonEdgeTextPx": 8,
+        "minimumProjectedNonEdgeTextPx": 8.2,
         "minimumProjectedEdgeTextPx": 8,
-        "minimumProjectedNodeText": "Meta WhatsApp Cloud",
-        "minimumProjectedNodeTextDetail": "primary",
+        "minimumProjectedNodeText": "uses dashboard",
+        "minimumProjectedNodeTextDetail": "edge",
         "minimumProjectedNodeTextOwner": {
-          "kind": "node",
-          "id": "meta_platform"
+          "kind": "edge",
+          "id": "user-to-frontend",
+          "from": "user_member",
+          "to": "frontend_app"
         },
         "minimumRequiredNodeTextPx": 6,
         "readabilityOk": true,
@@ -450,19 +464,21 @@
           "bodyPaddingPx": 64,
           "headerPx": 68,
           "diagramChromePx": 94,
-          "svgPx": 738,
+          "svgPx": 718,
           "cardsPx": 0,
-          "viewBoxHeight": 598
+          "viewBoxHeight": 528
         },
-        "viewBoxWidth": 1515,
+        "viewBoxWidth": 1375,
         "minimumProjectedNodeTextPx": 8,
-        "minimumProjectedNonEdgeTextPx": 8,
+        "minimumProjectedNonEdgeTextPx": 8.2,
         "minimumProjectedEdgeTextPx": 8,
-        "minimumProjectedNodeText": "Meta WhatsApp Cloud",
-        "minimumProjectedNodeTextDetail": "primary",
+        "minimumProjectedNodeText": "uses dashboard",
+        "minimumProjectedNodeTextDetail": "edge",
         "minimumProjectedNodeTextOwner": {
-          "kind": "node",
-          "id": "meta_platform"
+          "kind": "edge",
+          "id": "user-to-frontend",
+          "from": "user_member",
+          "to": "frontend_app"
         },
         "minimumRequiredNodeTextPx": 6,
         "readabilityOk": true,
@@ -505,19 +521,21 @@
           "bodyPaddingPx": 12,
           "headerPx": 52,
           "diagramChromePx": 78,
-          "svgPx": 531,
+          "svgPx": 517,
           "cardsPx": 0,
-          "viewBoxHeight": 598
+          "viewBoxHeight": 528
         },
-        "viewBoxWidth": 1515,
-        "minimumProjectedNodeTextPx": 7.107590759075908,
-        "minimumProjectedNonEdgeTextPx": 7.107590759075908,
-        "minimumProjectedEdgeTextPx": 7.107590759075908,
-        "minimumProjectedNodeText": "Meta WhatsApp Cloud",
-        "minimumProjectedNodeTextDetail": "primary",
+        "viewBoxWidth": 1375,
+        "minimumProjectedNodeTextPx": 7.831272727272728,
+        "minimumProjectedNonEdgeTextPx": 8.027054545454545,
+        "minimumProjectedEdgeTextPx": 7.831272727272728,
+        "minimumProjectedNodeText": "uses dashboard",
+        "minimumProjectedNodeTextDetail": "edge",
         "minimumProjectedNodeTextOwner": {
-          "kind": "node",
-          "id": "meta_platform"
+          "kind": "edge",
+          "id": "user-to-frontend",
+          "from": "user_member",
+          "to": "frontend_app"
         },
         "minimumRequiredNodeTextPx": 6,
         "readabilityOk": true,
@@ -555,19 +573,21 @@
           "bodyPaddingPx": 64,
           "headerPx": 60,
           "diagramChromePx": 84,
-          "svgPx": 594,
+          "svgPx": 578,
           "cardsPx": 0,
-          "viewBoxHeight": 598
+          "viewBoxHeight": 528
         },
-        "viewBoxWidth": 1515,
-        "minimumProjectedNodeTextPx": 7.952475247524752,
-        "minimumProjectedNonEdgeTextPx": 7.952475247524752,
-        "minimumProjectedEdgeTextPx": 7.952475247524752,
-        "minimumProjectedNodeText": "Meta WhatsApp Cloud",
-        "minimumProjectedNodeTextDetail": "primary",
+        "viewBoxWidth": 1375,
+        "minimumProjectedNodeTextPx": 8,
+        "minimumProjectedNonEdgeTextPx": 8.2,
+        "minimumProjectedEdgeTextPx": 8,
+        "minimumProjectedNodeText": "uses dashboard",
+        "minimumProjectedNodeTextDetail": "edge",
         "minimumProjectedNodeTextOwner": {
-          "kind": "node",
-          "id": "meta_platform"
+          "kind": "edge",
+          "id": "user-to-frontend",
+          "from": "user_member",
+          "to": "frontend_app"
         },
         "minimumRequiredNodeTextPx": 6,
         "readabilityOk": true,
@@ -605,19 +625,21 @@
           "bodyPaddingPx": 64,
           "headerPx": 60,
           "diagramChromePx": 84,
-          "svgPx": 721,
+          "svgPx": 701,
           "cardsPx": 0,
-          "viewBoxHeight": 598
+          "viewBoxHeight": 528
         },
-        "viewBoxWidth": 1515,
+        "viewBoxWidth": 1375,
         "minimumProjectedNodeTextPx": 8,
-        "minimumProjectedNonEdgeTextPx": 8,
+        "minimumProjectedNonEdgeTextPx": 8.2,
         "minimumProjectedEdgeTextPx": 8,
-        "minimumProjectedNodeText": "Meta WhatsApp Cloud",
-        "minimumProjectedNodeTextDetail": "primary",
+        "minimumProjectedNodeText": "uses dashboard",
+        "minimumProjectedNodeTextDetail": "edge",
         "minimumProjectedNodeTextOwner": {
-          "kind": "node",
-          "id": "meta_platform"
+          "kind": "edge",
+          "id": "user-to-frontend",
+          "from": "user_member",
+          "to": "frontend_app"
         },
         "minimumRequiredNodeTextPx": 6,
         "readabilityOk": true,
@@ -655,19 +677,21 @@
           "bodyPaddingPx": 64,
           "headerPx": 68,
           "diagramChromePx": 94,
-          "svgPx": 738,
+          "svgPx": 718,
           "cardsPx": 0,
-          "viewBoxHeight": 598
+          "viewBoxHeight": 528
         },
-        "viewBoxWidth": 1515,
+        "viewBoxWidth": 1375,
         "minimumProjectedNodeTextPx": 8,
-        "minimumProjectedNonEdgeTextPx": 8,
+        "minimumProjectedNonEdgeTextPx": 8.2,
         "minimumProjectedEdgeTextPx": 8,
-        "minimumProjectedNodeText": "Meta WhatsApp Cloud",
-        "minimumProjectedNodeTextDetail": "primary",
+        "minimumProjectedNodeText": "uses dashboard",
+        "minimumProjectedNodeTextDetail": "edge",
         "minimumProjectedNodeTextOwner": {
-          "kind": "node",
-          "id": "meta_platform"
+          "kind": "edge",
+          "id": "user-to-frontend",
+          "from": "user_member",
+          "to": "frontend_app"
         },
         "minimumRequiredNodeTextPx": 6,
         "readabilityOk": true,

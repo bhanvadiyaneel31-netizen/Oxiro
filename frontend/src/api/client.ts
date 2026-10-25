@@ -6,7 +6,47 @@ import type {
   ConversationNote,
   CannedResponse,
   Customer360Profile,
+  Contact,
   Agent,
+  Campaign,
+  CampaignRecipient,
+  CampaignSafetySummary,
+  Template,
+  Segment,
+  Order,
+  RevenueSummary,
+  WhatsAppOnboardingStatus,
+  CustomerResponse,
+  FollowUp,
+  ResponseStats,
+  FollowUpStats,
+  ResponseStatus,
+  ResponseIntent,
+  ResponseSentiment,
+  FollowUpPriority,
+  FollowUpStatus,
+  FollowUpType,
+  AutoReplyRule,
+  AutoReplyTriggerType,
+  SimulationReport,
+  CampaignAnalyticsResponse,
+  AudienceAnalyticsResponse,
+  ResponseAnalyticsResponse,
+  AnalyticsOverviewResponse,
+  AnalyticsDateRangePreset,
+  BillingOverviewResponse,
+  PlansResponse,
+  InvoicesResponse,
+  UpgradeInquiryRequest,
+  UpgradeInquiryResponse,
+  InboxFilterOptions,
+  ConversationFilterParams,
+  EligibleTemplatesResponse,
+  SendHumanMessagePayload,
+  InteractiveExperience,
+  InteractiveExperiencesResponse,
+  SingleInteractiveExperienceResponse,
+  InteractivePresetResponse,
 } from '../types';
 
 const TOKEN_KEY = 'oxiro_auth_token';
@@ -123,17 +163,29 @@ export const api = {
     logout(): void {
       removeToken();
     },
+
+    async provisionUser(payload: {
+      email: string;
+      password: string;
+      displayName: string;
+      role: 'ADMIN' | 'AGENT';
+    }): Promise<{ success: boolean; user: User }> {
+      return request('/api/auth/users', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+
+    async createApiKey(name?: string): Promise<{ success: boolean; apiKey: string }> {
+      return request('/api/auth/api-keys', {
+        method: 'POST',
+        body: JSON.stringify({ name }),
+      });
+    },
   },
 
   inbox: {
-    async listConversations(params: {
-      status?: 'OPEN' | 'CLOSED';
-      assignmentStatus?: 'UNASSIGNED' | 'ASSIGNED';
-      assignedAgentId?: string;
-      unreadOnly?: boolean;
-      cursor?: string;
-      limit?: number;
-    } = {}): Promise<{
+    async listConversations(params: ConversationFilterParams = {}): Promise<{
       success: boolean;
       conversations: Conversation[];
       nextCursor: string | null;
@@ -141,14 +193,36 @@ export const api = {
     }> {
       const query = new URLSearchParams();
       if (params.status) query.set('status', params.status);
+      if (params.operationalStatus && params.operationalStatus !== 'ALL') {
+        query.set('operationalStatus', params.operationalStatus);
+      }
       if (params.assignmentStatus) query.set('assignmentStatus', params.assignmentStatus);
       if (params.assignedAgentId) query.set('assignedAgentId', params.assignedAgentId);
+      if (params.agent && params.agent !== 'ALL') query.set('agent', params.agent);
+      if (params.stage && params.stage !== 'ALL') query.set('stage', params.stage);
+      if (params.tags) {
+        if (Array.isArray(params.tags)) {
+          if (params.tags.length > 0) query.set('tags', params.tags.join(','));
+        } else {
+          query.set('tags', params.tags);
+        }
+      }
+      if (params.campaignId && params.campaignId !== 'ALL') query.set('campaignId', params.campaignId);
+      if (params.search) query.set('search', params.search);
       if (params.unreadOnly) query.set('unreadOnly', 'true');
       if (params.cursor) query.set('cursor', params.cursor);
       if (params.limit) query.set('limit', String(params.limit));
+      if (params.sortBy) query.set('sortBy', params.sortBy);
+      if (params.sortOrder) query.set('sortOrder', params.sortOrder);
 
       const qs = query.toString();
       return request(`/api/inbox/conversations${qs ? `?${qs}` : ''}`);
+    },
+
+    async getFilterOptions(): Promise<{
+      success: boolean;
+    } & InboxFilterOptions> {
+      return request('/api/inbox/filter-options');
     },
 
     async getConversation(id: string): Promise<{ success: boolean; conversation: Conversation }> {
@@ -172,26 +246,43 @@ export const api = {
       return request(`/api/inbox/conversations/${conversationId}/messages${qs ? `?${qs}` : ''}`);
     },
 
+    async getEligibleTemplates(
+      conversationId?: string
+    ): Promise<EligibleTemplatesResponse> {
+      const endpoint = conversationId
+        ? `/api/inbox/conversations/${conversationId}/eligible-templates`
+        : '/api/inbox/templates/eligible';
+      return request(endpoint);
+    },
+
     async sendMessage(
       conversationId: string,
-      payload: {
-        agentId: string;
-        message: string;
-        type?: 'TEXT' | 'IMAGE' | 'VIDEO' | 'AUDIO' | 'DOCUMENT' | 'TEMPLATE';
-        mediaUrl?: string;
-      }
-    ): Promise<{ success: boolean; messageId: string }> {
+      payload: SendHumanMessagePayload
+    ): Promise<{ success: boolean; messageId: string; message?: Message }> {
       return request(`/api/inbox/conversations/${conversationId}/send`, {
         method: 'POST',
-        headers: {
-          'x-agent-id': payload.agentId,
-        },
         body: JSON.stringify(payload),
+      });
+    },
+
+    async sendMedia(
+      conversationId: string,
+      formData: FormData
+    ): Promise<{ success: boolean; messageId: string; message?: Message }> {
+      return request(`/api/inbox/conversations/${conversationId}/media`, {
+        method: 'POST',
+        body: formData,
       });
     },
 
     async markConversationRead(conversationId: string): Promise<{ success: boolean; conversation: Conversation }> {
       return request(`/api/inbox/conversations/${conversationId}/read`, {
+        method: 'POST',
+      });
+    },
+
+    async markConversationUnread(conversationId: string): Promise<{ success: boolean; conversation: Conversation }> {
+      return request(`/api/inbox/conversations/${conversationId}/unread`, {
         method: 'POST',
       });
     },
@@ -243,17 +334,1039 @@ export const api = {
     },
 
     async listCannedResponses(): Promise<{ success: boolean; cannedResponses: CannedResponse[] }> {
-      return request('/api/inbox/canned-responses');
+      const res = await request<{ success: boolean; cannedResponses: CannedResponse[] }>('/api/inbox/canned-responses');
+      if (res && Array.isArray(res.cannedResponses)) {
+        res.cannedResponses = res.cannedResponses.map((r) => ({
+          ...r,
+          name: r.name || r.title || 'Untitled',
+          title: r.title || r.name || 'Untitled',
+        }));
+      }
+      return res;
+    },
+
+    async createCannedResponse(payload: {
+      shortcut: string;
+      name?: string;
+      title?: string;
+      content: string;
+      category?: string;
+      tags?: string[];
+    }): Promise<{ success: boolean; cannedResponse: CannedResponse }> {
+      const resolvedName = payload.name || payload.title || '';
+      return request('/api/inbox/canned-responses', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...payload,
+          name: resolvedName,
+          title: resolvedName,
+        }),
+      });
+    },
+
+    async updateCannedResponse(
+      id: string,
+      payload: Partial<CannedResponse>
+    ): Promise<{ success: boolean; cannedResponse: CannedResponse }> {
+      return request(`/api/inbox/canned-responses/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+    },
+
+    async deleteCannedResponse(id: string): Promise<{ success: boolean }> {
+      return request(`/api/inbox/canned-responses/${id}`, {
+        method: 'DELETE',
+      });
     },
 
     async listAgents(): Promise<{ success: boolean; agents: Agent[] }> {
       return request('/api/inbox/agents');
     },
+
+    async createAgent(payload: {
+      displayName: string;
+      email: string;
+      role?: string;
+    }): Promise<{ success: boolean; agent: Agent }> {
+      return request('/api/inbox/agents', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
   },
 
   contacts: {
+    async listContacts(params: {
+      search?: string;
+      stage?: string;
+      optedOut?: boolean;
+      marketingConsent?: boolean;
+      tag?: string;
+      page?: number;
+      limit?: number;
+    } = {}): Promise<{
+      success: boolean;
+      contacts: Contact[];
+      total: number;
+      page: number;
+      limit: number;
+      totalPages: number;
+    }> {
+      const query = new URLSearchParams();
+      if (params.search) query.set('search', params.search);
+      if (params.stage) query.set('stage', params.stage);
+      if (params.optedOut !== undefined) query.set('optedOut', String(params.optedOut));
+      if (params.marketingConsent !== undefined) query.set('marketingConsent', String(params.marketingConsent));
+      if (params.tag) query.set('tag', params.tag);
+      if (params.page) query.set('page', String(params.page));
+      if (params.limit) query.set('limit', String(params.limit));
+      const qs = query.toString();
+      return request(`/api/contacts${qs ? `?${qs}` : ''}`);
+    },
+
+    async getContact(contactId: string): Promise<{ success: boolean; contact: Contact }> {
+      return request(`/api/contacts/${contactId}`);
+    },
+
+    async createContact(payload: {
+      name?: string;
+      phone: string;
+      email?: string;
+      stage?: string;
+      tags?: string[];
+      marketingConsent?: boolean;
+      utilityConsent?: boolean;
+      consentSource?: string;
+      consentProof?: string;
+    }): Promise<{ success: boolean; contact: Contact }> {
+      return request('/api/contacts', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+
+    async updateContact(
+      contactId: string,
+      payload: {
+        name?: string;
+        email?: string;
+        stage?: string;
+        tags?: string[];
+        optedOut?: boolean;
+        marketingConsent?: boolean;
+        optOutReason?: string;
+        reOptInProof?: string;
+      }
+    ): Promise<{ success: boolean; contact: Contact }> {
+      return request(`/api/contacts/${contactId}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+    },
+
     async get360Profile(contactId: string): Promise<{ success: boolean; data: Customer360Profile }> {
       return request(`/api/contacts/${contactId}/360`);
     },
+
+    async getTimeline(
+      contactId: string,
+      params: { limit?: number; cursor?: string } = {}
+    ): Promise<{ success: boolean; data: any }> {
+      const query = new URLSearchParams();
+      if (params.limit) query.set('limit', String(params.limit));
+      if (params.cursor) query.set('cursor', params.cursor);
+      const qs = query.toString();
+      return request(`/api/contacts/${contactId}/timeline${qs ? `?${qs}` : ''}`);
+    },
+
+    async getOrders(contactId: string): Promise<{ success: boolean; orders: Order[] }> {
+      return request(`/api/contacts/${contactId}/orders`);
+    },
+
+    async getDuplicates(params: { limit?: number; offset?: number } = {}): Promise<{
+      success: boolean;
+      totalDuplicateGroups: number;
+      totalDuplicateContacts: number;
+      groups: any[];
+    }> {
+      const query = new URLSearchParams();
+      if (params.limit) query.set('limit', String(params.limit));
+      if (params.offset) query.set('offset', String(params.offset));
+      const qs = query.toString();
+      return request(`/api/contacts/duplicates${qs ? `?${qs}` : ''}`);
+    },
+
+    async listFollowUps(
+      contactId: string,
+      params: {
+        status?: FollowUpStatus;
+        priority?: FollowUpPriority;
+        limit?: number;
+        page?: number;
+      } = {}
+    ): Promise<{
+      success: boolean;
+      followUps: FollowUp[];
+      total: number;
+    }> {
+      const query = new URLSearchParams();
+      if (params.status) query.set('status', params.status);
+      if (params.priority) query.set('priority', params.priority);
+      if (params.limit) query.set('limit', String(params.limit));
+      if (params.page) query.set('page', String(params.page));
+      const qs = query.toString();
+      return request(`/api/contacts/${contactId}/follow-ups${qs ? `?${qs}` : ''}`);
+    },
+
+    async createFollowUp(
+      contactId: string,
+      data: {
+        title: string;
+        dueAt: string;
+        priority?: FollowUpPriority;
+        type?: FollowUpType;
+        description?: string;
+        conversationId?: string;
+        assignedAgentId?: string | null;
+      }
+    ): Promise<{ success: boolean; followUp: FollowUp }> {
+      return request(`/api/contacts/${contactId}/follow-ups`, {
+        method: 'POST',
+        body: JSON.stringify(data),
+      });
+    },
+  },
+
+  campaigns: {
+    async listCampaigns(params: { status?: string; cursor?: string; limit?: number } = {}): Promise<{
+      success: boolean;
+      campaigns: Campaign[];
+      nextCursor: string | null;
+    }> {
+      const query = new URLSearchParams();
+      if (params.status) query.set('status', params.status);
+      if (params.cursor) query.set('cursor', params.cursor);
+      if (params.limit) query.set('limit', String(params.limit));
+      const qs = query.toString();
+      return request(`/api/campaigns${qs ? `?${qs}` : ''}`);
+    },
+
+    async getCampaign(id: string): Promise<{ success: boolean; campaign: Campaign }> {
+      return request(`/api/campaigns/${id}`);
+    },
+
+    async createCampaign(payload: {
+      name: string;
+      description?: string;
+      templateId: string;
+      segmentId?: string;
+      audience?: any;
+      schedule?: { isScheduled: boolean; scheduledAt?: string };
+    }): Promise<{ success: boolean; campaign: Campaign }> {
+      return request('/api/campaigns', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+
+    async validateCampaign(id: string): Promise<{
+      success: boolean;
+      safetySummary: CampaignSafetySummary;
+      preflightPassed: boolean;
+    }> {
+      return request(`/api/campaigns/${id}/validate`, {
+        method: 'POST',
+      });
+    },
+
+    async previewCampaign(id: string, limit: number = 5): Promise<{
+      success: boolean;
+      previews: Array<{ recipientPhone: string; renderedBody: string }>;
+    }> {
+      return request(`/api/campaigns/${id}/preview`, {
+        method: 'POST',
+        body: JSON.stringify({ limit }),
+      });
+    },
+
+    async sendTestMessage(
+      id: string,
+      recipientPhone: string
+    ): Promise<{ success: boolean; messageId: string }> {
+      return request(`/api/campaigns/${id}/test`, {
+        method: 'POST',
+        body: JSON.stringify({ recipientPhone }),
+      });
+    },
+
+    async triggerCampaign(id: string): Promise<{ success: boolean; campaign: Campaign }> {
+      return request(`/api/campaigns/${id}/send`, {
+        method: 'POST',
+      });
+    },
+
+    async rescheduleCampaign(
+      id: string,
+      scheduledAt: string
+    ): Promise<{ success: boolean; campaign: Campaign }> {
+      return request(`/api/campaigns/${id}/reschedule`, {
+        method: 'POST',
+        body: JSON.stringify({ scheduledAt }),
+      });
+    },
+
+    async dispatchCampaign(
+      id: string,
+      batchSize?: number
+    ): Promise<{ success: boolean; dispatchedCount: number }> {
+      return request(`/api/campaigns/${id}/dispatch`, {
+        method: 'POST',
+        body: JSON.stringify({ batchSize }),
+      });
+    },
+
+    async pauseCampaign(id: string): Promise<{ success: boolean; campaign: Campaign }> {
+      return request(`/api/campaigns/${id}/pause`, {
+        method: 'POST',
+      });
+    },
+
+    async resumeCampaign(id: string): Promise<{ success: boolean; campaign: Campaign }> {
+      return request(`/api/campaigns/${id}/resume`, {
+        method: 'POST',
+      });
+    },
+
+    async cancelCampaign(id: string): Promise<{ success: boolean; campaign: Campaign }> {
+      return request(`/api/campaigns/${id}/cancel`, {
+        method: 'POST',
+      });
+    },
+
+    async reconcileCampaign(id: string): Promise<{ success: boolean; campaign: Campaign }> {
+      return request(`/api/campaigns/${id}/reconcile`, {
+        method: 'POST',
+      });
+    },
+
+    async getRecipients(
+      id: string,
+      params: { status?: string; cursor?: string; limit?: number } = {}
+    ): Promise<{
+      success: boolean;
+      recipients: CampaignRecipient[];
+      nextCursor: string | null;
+    }> {
+      const query = new URLSearchParams();
+      if (params.status) query.set('status', params.status);
+      if (params.cursor) query.set('cursor', params.cursor);
+      if (params.limit) query.set('limit', String(params.limit));
+      const qs = query.toString();
+      return request(`/api/campaigns/${id}/recipients${qs ? `?${qs}` : ''}`);
+    },
+  },
+
+  templates: {
+    async listTemplates(params: {
+      category?: string;
+      status?: string;
+      language?: string;
+      search?: string;
+      limit?: number;
+    } = {}): Promise<{ success: boolean; templates: Template[] }> {
+      const query = new URLSearchParams();
+      if (params.category) query.set('category', params.category);
+      if (params.status) query.set('status', params.status);
+      if (params.language) query.set('language', params.language);
+      if (params.search) query.set('search', params.search);
+      if (params.limit) query.set('limit', String(params.limit));
+      const qs = query.toString();
+      return request(`/api/templates${qs ? `?${qs}` : ''}`);
+    },
+
+    async getTemplate(id: string): Promise<{ success: boolean; template: Template }> {
+      return request(`/api/templates/${id}`);
+    },
+
+    async createTemplate(payload: {
+      name: string;
+      language: string;
+      category: string;
+      components: any[];
+      submit?: boolean;
+    }): Promise<{ success: boolean; template: Template }> {
+      return request('/api/templates', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+
+    async validateDraft(payload: any): Promise<{ success: boolean; valid: boolean; errors?: string[] }> {
+      return request('/api/templates/validate', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+
+    async syncTemplates(wabaAccountId?: string): Promise<{ success: boolean; synced: number }> {
+      return request('/api/templates/sync', {
+        method: 'POST',
+        body: JSON.stringify({ wabaAccountId }),
+      });
+    },
+
+    async submitForReview(id: string): Promise<{ success: boolean; template: Template }> {
+      return request(`/api/templates/${id}/submit`, {
+        method: 'POST',
+      });
+    },
+
+    async getSubmissionStatus(id: string): Promise<{ success: boolean; status: string; state: any }> {
+      return request(`/api/templates/${id}/status`);
+    },
+  },
+
+  segments: {
+    async listSegments(params: { status?: string; limit?: number; offset?: number } = {}): Promise<{
+      success: boolean;
+      segments: Segment[];
+      total?: number;
+    }> {
+      const query = new URLSearchParams();
+      if (params.status) query.set('status', params.status);
+      if (params.limit) query.set('limit', String(params.limit));
+      if (params.offset) query.set('offset', String(params.offset));
+      const qs = query.toString();
+      return request(`/api/segments${qs ? `?${qs}` : ''}`);
+    },
+
+    async getSegment(id: string): Promise<{ success: boolean; segment: Segment }> {
+      return request(`/api/segments/${id}`);
+    },
+
+    async createSegment(payload: {
+      name: string;
+      description?: string;
+      type?: 'DYNAMIC' | 'STATIC';
+      matchType?: 'ALL' | 'ANY';
+      conditions?: any[];
+      status?: 'ACTIVE' | 'ARCHIVED';
+    }): Promise<{ success: boolean; segment: Segment }> {
+      return request('/api/segments', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+
+    async updateSegment(id: string, payload: Partial<Segment>): Promise<{ success: boolean; segment: Segment }> {
+      return request(`/api/segments/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+    },
+
+    async deleteSegment(id: string): Promise<{ success: boolean; message?: string }> {
+      return request(`/api/segments/${id}`, {
+        method: 'DELETE',
+      });
+    },
+
+    async previewSegment(
+      id: string,
+      sampleLimit: number = 20
+    ): Promise<{
+      success: boolean;
+      count: number;
+      matchCount: number;
+      sample: any[];
+      sampleContacts: any[];
+    }> {
+      const res: any = await request(`/api/segments/${id}/preview`, {
+        method: 'POST',
+        body: JSON.stringify({ sampleLimit }),
+      });
+      const count = res.count ?? res.matchCount ?? 0;
+      const sample = res.sample ?? res.sampleContacts ?? [];
+      return {
+        ...res,
+        count,
+        matchCount: count,
+        sample,
+        sampleContacts: sample,
+      };
+    },
+
+    async getContacts(
+      id: string,
+      params: { cursor?: string; limit?: number } = {}
+    ): Promise<{
+      success: boolean;
+      contacts: any[];
+      nextCursor: string | null;
+      hasMore: boolean;
+      totalCount: number;
+    }> {
+      const query = new URLSearchParams();
+      if (params.cursor) query.set('cursor', params.cursor);
+      if (params.limit) query.set('limit', String(params.limit));
+      const qs = query.toString();
+      return request(`/api/segments/${id}/contacts${qs ? `?${qs}` : ''}`);
+    },
+  },
+
+  orders: {
+    async listOrders(params: {
+      status?: string;
+      paymentStatus?: string;
+      contactId?: string;
+      orderNumber?: string;
+      limit?: number;
+      cursor?: string;
+    } = {}): Promise<{ success: boolean; orders: Order[]; nextCursor?: string }> {
+      const query = new URLSearchParams();
+      if (params.status) query.set('status', params.status);
+      if (params.paymentStatus) query.set('paymentStatus', params.paymentStatus);
+      if (params.contactId) query.set('contactId', params.contactId);
+      if (params.orderNumber) query.set('orderNumber', params.orderNumber);
+      if (params.limit) query.set('limit', String(params.limit));
+      if (params.cursor) query.set('cursor', params.cursor);
+      const qs = query.toString();
+      return request(`/api/orders${qs ? `?${qs}` : ''}`);
+    },
+
+    async getOrder(id: string): Promise<{ success: boolean; order: Order }> {
+      return request(`/api/orders/${id}`);
+    },
+
+    async createOrder(payload: {
+      contactId: string;
+      conversationId?: string;
+      assignedAgentId?: string;
+      items: Array<{ name: string; sku?: string; quantity: number; unitPrice: number; total: number }>;
+      currency?: string;
+      discount?: number;
+      tax?: number;
+      shippingFee?: number;
+      paymentMethod?: string;
+      source?: string;
+      notes?: string;
+    }): Promise<{ success: boolean; order: Order }> {
+      return request('/api/orders', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+
+    async updateOrder(id: string, payload: Partial<Order>): Promise<{ success: boolean; order: Order }> {
+      return request(`/api/orders/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+    },
+
+    async transitionStatus(
+      id: string,
+      status: string,
+      reason?: string,
+      actor?: any
+    ): Promise<{ success: boolean; order: Order }> {
+      return request(`/api/orders/${id}/status`, {
+        method: 'POST',
+        body: JSON.stringify({ newStatus: status, status, reason, actor }),
+      });
+    },
+
+    async transitionPayment(
+      id: string,
+      paymentStatus: string,
+      paymentMethod?: string,
+      reason?: string,
+      actor?: any
+    ): Promise<{ success: boolean; order: Order }> {
+      return request(`/api/orders/${id}/payment`, {
+        method: 'POST',
+        body: JSON.stringify({
+          newPaymentStatus: paymentStatus,
+          paymentStatus,
+          paymentMethod,
+          reason,
+          actor,
+        }),
+      });
+    },
+
+    async cancelOrder(id: string, reason?: string, actor?: any): Promise<{ success: boolean; order: Order }> {
+      return request(`/api/orders/${id}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({ reason, actor }),
+      });
+    },
+
+    async sendNotification(
+      id: string,
+      payload: {
+        event?: string;
+        whatsappNumberId?: string;
+        templateId?: string;
+        actor?: any;
+      } = {}
+    ): Promise<{ success: boolean; notification?: any; messageId?: string }> {
+      return request(`/api/orders/${id}/notify`, {
+        method: 'POST',
+        body: JSON.stringify({
+          event: payload.event || 'ORDER_CONFIRMED',
+          whatsappNumberId: payload.whatsappNumberId || 'default',
+          templateId: payload.templateId,
+          actor: payload.actor,
+        }),
+      });
+    },
+
+    async getRevenueSummary(params: {
+      preset?: 'today' | 'yesterday' | 'last7days' | 'last30days' | 'custom';
+      customFrom?: string;
+      customTo?: string;
+      currency?: string;
+    } = {}): Promise<{ success: boolean; summary: RevenueSummary }> {
+      const query = new URLSearchParams();
+      if (params.preset) query.set('preset', params.preset);
+      if (params.customFrom) query.set('customFrom', params.customFrom);
+      if (params.customTo) query.set('customTo', params.customTo);
+      if (params.currency) query.set('currency', params.currency);
+      const qs = query.toString();
+      const res: any = await request(`/api/orders/revenue/summary${qs ? `?${qs}` : ''}`);
+      // revenue endpoint returns the summary directly or in data/summary
+      return {
+        success: true,
+        summary: res.summary || res.data || res,
+      };
+    },
+  },
+
+  onboarding: {
+    async getConfig(): Promise<{ success: boolean; appId: string; config: any }> {
+      return request('/api/whatsapp/onboarding/config');
+    },
+
+    async exchangeCode(
+      payload: string | { code: string; state: string; wabaId?: string; phoneNumberId?: string }
+    ): Promise<{ success: boolean; account: any }> {
+      const body = typeof payload === 'string' ? { code: payload, state: '' } : payload;
+      return request('/api/whatsapp/onboarding/exchange', {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+    },
+
+    async getStatus(): Promise<{ success: boolean; data: WhatsAppOnboardingStatus }> {
+      return request('/api/whatsapp/onboarding/status');
+    },
+
+    async checkHealth(): Promise<{ success: boolean; health: any }> {
+      return request('/api/whatsapp/onboarding/health-check', {
+        method: 'POST',
+      });
+    },
+
+    async registerPhoneNumber(
+      phoneNumberId: string,
+      pin: string
+    ): Promise<{ success: boolean }> {
+      return request(`/api/whatsapp/onboarding/phone-numbers/${phoneNumberId}/register`, {
+        method: 'POST',
+        body: JSON.stringify({ pin }),
+      });
+    },
+  },
+
+  responses: {
+    async list(params: {
+      page?: number;
+      limit?: number;
+      status?: ResponseStatus;
+      intent?: ResponseIntent;
+      sentiment?: ResponseSentiment;
+      campaignId?: string;
+      assignedAgentId?: string;
+      search?: string;
+      startDate?: string;
+      endDate?: string;
+      sortBy?: string;
+      sortOrder?: 'asc' | 'desc';
+    } = {}): Promise<{
+      success: boolean;
+      responses: CustomerResponse[];
+      total: number;
+      page: number;
+      limit: number;
+      totalPages: number;
+    }> {
+      const query = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== '') {
+          query.set(k, String(v));
+        }
+      });
+      const qs = query.toString();
+      return request(`/api/responses${qs ? `?${qs}` : ''}`);
+    },
+
+    async get(id: string): Promise<{ success: boolean; response: CustomerResponse }> {
+      return request(`/api/responses/${id}`);
+    },
+
+    async update(
+      id: string,
+      data: {
+        status?: ResponseStatus;
+        assignedAgentId?: string | null;
+        followUpId?: string | null;
+        intent?: ResponseIntent;
+        sentiment?: ResponseSentiment;
+        metadata?: Record<string, unknown>;
+      }
+    ): Promise<{ success: boolean; response: CustomerResponse }> {
+      return request(`/api/responses/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(data),
+      });
+    },
+
+    async getStats(): Promise<{ success: boolean; stats: ResponseStats }> {
+      return request('/api/responses/stats');
+    },
+  },
+
+  followUps: {
+    async list(params: {
+      page?: number;
+      limit?: number;
+      filter?: 'all' | 'pending' | 'overdue' | 'today' | 'upcoming' | 'completed' | 'snoozed' | 'cancelled';
+      status?: FollowUpStatus;
+      priority?: FollowUpPriority;
+      type?: FollowUpType;
+      assignedAgentId?: string;
+      contactId?: string;
+      responseId?: string;
+      search?: string;
+      sortBy?: string;
+      sortOrder?: 'asc' | 'desc';
+    } = {}): Promise<{
+      success: boolean;
+      followUps: FollowUp[];
+      total: number;
+      page: number;
+      limit: number;
+      totalPages: number;
+    }> {
+      const query = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== '') {
+          query.set(k, String(v));
+        }
+      });
+      const qs = query.toString();
+      return request(`/api/follow-ups${qs ? `?${qs}` : ''}`);
+    },
+
+    async get(id: string): Promise<{ success: boolean; followUp: FollowUp }> {
+      return request(`/api/follow-ups/${id}`);
+    },
+
+    async create(data: {
+      contactId: string;
+      conversationId?: string;
+      campaignId?: string | null;
+      responseId?: string | null;
+      assignedAgentId?: string | null;
+      title: string;
+      description?: string;
+      dueAt: string;
+      priority?: FollowUpPriority;
+      type?: FollowUpType;
+      metadata?: Record<string, unknown>;
+    }): Promise<{ success: boolean; followUp: FollowUp }> {
+      return request('/api/follow-ups', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      });
+    },
+
+    async update(
+      id: string,
+      data: {
+        title?: string;
+        description?: string;
+        dueAt?: string;
+        priority?: FollowUpPriority;
+        type?: FollowUpType;
+        assignedAgentId?: string | null;
+        status?: FollowUpStatus;
+      }
+    ): Promise<{ success: boolean; followUp: FollowUp }> {
+      return request(`/api/follow-ups/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(data),
+      });
+    },
+
+    async complete(
+      id: string,
+      notes?: string
+    ): Promise<{ success: boolean; followUp: FollowUp }> {
+      return request(`/api/follow-ups/${id}/complete`, {
+        method: 'POST',
+        body: JSON.stringify({ notes }),
+      });
+    },
+
+    async snooze(
+      id: string,
+      snoozedUntil: string
+    ): Promise<{ success: boolean; followUp: FollowUp }> {
+      return request(`/api/follow-ups/${id}/snooze`, {
+        method: 'POST',
+        body: JSON.stringify({ snoozedUntil }),
+      });
+    },
+
+    async cancel(
+      id: string,
+      reason?: string
+    ): Promise<{ success: boolean; followUp: FollowUp }> {
+      return request(`/api/follow-ups/${id}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      });
+    },
+
+    async delete(id: string): Promise<{ success: boolean; message: string }> {
+      return request(`/api/follow-ups/${id}`, {
+        method: 'DELETE',
+      });
+    },
+
+    async getStats(): Promise<{ success: boolean; stats: FollowUpStats }> {
+      return request('/api/follow-ups/stats');
+    },
+  },
+
+  autoReplies: {
+    async list(params: {
+      page?: number;
+      limit?: number;
+      search?: string;
+      enabled?: boolean;
+      triggerType?: AutoReplyTriggerType;
+    } = {}): Promise<{
+      success: boolean;
+      rules: AutoReplyRule[];
+      total: number;
+      page: number;
+      totalPages: number;
+    }> {
+      const query = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== '') {
+          query.set(k, String(v));
+        }
+      });
+      const qs = query.toString();
+      return request(`/api/auto-replies${qs ? `?${qs}` : ''}`);
+    },
+
+    async get(id: string): Promise<{ success: boolean; rule: AutoReplyRule }> {
+      return request(`/api/auto-replies/${id}`);
+    },
+
+    async create(data: Partial<AutoReplyRule>): Promise<{ success: boolean; rule: AutoReplyRule }> {
+      return request('/api/auto-replies', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      });
+    },
+
+    async update(id: string, data: Partial<AutoReplyRule>): Promise<{ success: boolean; rule: AutoReplyRule }> {
+      return request(`/api/auto-replies/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(data),
+      });
+    },
+
+    async toggle(id: string, enabled: boolean): Promise<{ success: boolean; rule: AutoReplyRule }> {
+      return request(`/api/auto-replies/${id}/toggle`, {
+        method: 'PATCH',
+        body: JSON.stringify({ enabled }),
+      });
+    },
+
+    async delete(id: string): Promise<{ success: boolean; message: string }> {
+      return request(`/api/auto-replies/${id}`, {
+        method: 'DELETE',
+      });
+    },
+
+    async simulate(data: {
+      messageText: string;
+      classifiedIntent?: string;
+      simulatedDate?: string;
+      contactId?: string;
+    }): Promise<{ success: boolean; report: SimulationReport }> {
+      return request('/api/auto-replies/simulate', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      });
+    },
+  },
+
+  system: {
+    async getLiveness(): Promise<{ status: string; uptime: number; timestamp: string }> {
+      return request('/health/live');
+    },
+
+    async getReadiness(): Promise<{ status: string; database: { connected: boolean } }> {
+      return request('/health/ready');
+    },
+  },
+
+  analytics: {
+    async getOverview(params?: {
+      preset?: AnalyticsDateRangePreset;
+      from?: string;
+      to?: string;
+    }): Promise<AnalyticsOverviewResponse> {
+      const sp = new URLSearchParams();
+      if (params?.preset) sp.set('preset', params.preset);
+      if (params?.from) sp.set('from', params.from);
+      if (params?.to) sp.set('to', params.to);
+      const qs = sp.toString();
+      return request<AnalyticsOverviewResponse>(`/api/analytics/overview${qs ? `?${qs}` : ''}`);
+    },
+
+    async getCampaigns(params?: {
+      preset?: AnalyticsDateRangePreset;
+      from?: string;
+      to?: string;
+      page?: number;
+      limit?: number;
+      sortBy?: string;
+      sortOrder?: 'asc' | 'desc';
+    }): Promise<CampaignAnalyticsResponse> {
+      const sp = new URLSearchParams();
+      if (params?.preset) sp.set('preset', params.preset);
+      if (params?.from) sp.set('from', params.from);
+      if (params?.to) sp.set('to', params.to);
+      if (params?.page) sp.set('page', String(params.page));
+      if (params?.limit) sp.set('limit', String(params.limit));
+      if (params?.sortBy) sp.set('sortBy', params.sortBy);
+      if (params?.sortOrder) sp.set('sortOrder', params.sortOrder);
+      const qs = sp.toString();
+      return request<CampaignAnalyticsResponse>(`/api/analytics/campaigns${qs ? `?${qs}` : ''}`);
+    },
+
+    async getAudience(params?: {
+      preset?: AnalyticsDateRangePreset;
+      from?: string;
+      to?: string;
+    }): Promise<AudienceAnalyticsResponse> {
+      const sp = new URLSearchParams();
+      if (params?.preset) sp.set('preset', params.preset);
+      if (params?.from) sp.set('from', params.from);
+      if (params?.to) sp.set('to', params.to);
+      const qs = sp.toString();
+      return request<AudienceAnalyticsResponse>(`/api/analytics/audience${qs ? `?${qs}` : ''}`);
+    },
+
+    async getResponses(params?: {
+      preset?: AnalyticsDateRangePreset;
+      from?: string;
+      to?: string;
+    }): Promise<ResponseAnalyticsResponse> {
+      const sp = new URLSearchParams();
+      if (params?.preset) sp.set('preset', params.preset);
+      if (params?.from) sp.set('from', params.from);
+      if (params?.to) sp.set('to', params.to);
+      const qs = sp.toString();
+      return request<ResponseAnalyticsResponse>(`/api/analytics/responses${qs ? `?${qs}` : ''}`);
+    },
+  },
+
+  billing: {
+    async getOverview(): Promise<BillingOverviewResponse> {
+      return request<BillingOverviewResponse>('/api/billing/overview');
+    },
+
+    async getPlans(): Promise<PlansResponse> {
+      return request<PlansResponse>('/api/billing/plans');
+    },
+
+    async getInvoices(params?: {
+      page?: number;
+      limit?: number;
+    }): Promise<InvoicesResponse> {
+      const sp = new URLSearchParams();
+      if (params?.page) sp.set('page', String(params.page));
+      if (params?.limit) sp.set('limit', String(params.limit));
+      const qs = sp.toString();
+      return request<InvoicesResponse>(`/api/billing/invoices${qs ? `?${qs}` : ''}`);
+    },
+
+    async submitUpgradeInquiry(
+      data: UpgradeInquiryRequest
+    ): Promise<UpgradeInquiryResponse> {
+      return request<UpgradeInquiryResponse>('/api/billing/upgrade-inquiry', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      });
+    },
+  },
+
+  interactiveExperiences: {
+    async list(): Promise<InteractiveExperiencesResponse> {
+      return request<InteractiveExperiencesResponse>('/api/interactive-experiences');
+    },
+
+    async getPreset(): Promise<InteractivePresetResponse> {
+      return request<InteractivePresetResponse>('/api/interactive-experiences/preset');
+    },
+
+    async get(id: string): Promise<SingleInteractiveExperienceResponse> {
+      return request<SingleInteractiveExperienceResponse>(`/api/interactive-experiences/${id}`);
+    },
+
+    async create(payload: Partial<InteractiveExperience>): Promise<SingleInteractiveExperienceResponse> {
+      return request<SingleInteractiveExperienceResponse>('/api/interactive-experiences', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+
+    async update(id: string, payload: Partial<InteractiveExperience>): Promise<SingleInteractiveExperienceResponse> {
+      return request<SingleInteractiveExperienceResponse>(`/api/interactive-experiences/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+    },
+
+    async toggle(id: string): Promise<SingleInteractiveExperienceResponse> {
+      return request<SingleInteractiveExperienceResponse>(`/api/interactive-experiences/${id}/toggle`, {
+        method: 'PATCH',
+      });
+    },
+
+    async delete(id: string): Promise<{ success: boolean; message: string }> {
+      return request<{ success: boolean; message: string }>(`/api/interactive-experiences/${id}`, {
+        method: 'DELETE',
+      });
+    },
+
+    async testSend(id: string, to: string, whatsappNumberId?: string): Promise<{ success: boolean; message: string; result: any }> {
+      return request<{ success: boolean; message: string; result: any }>(`/api/interactive-experiences/${id}/test-send`, {
+        method: 'POST',
+        body: JSON.stringify({ to, whatsappNumberId }),
+      });
+    },
   },
 };
+

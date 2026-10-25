@@ -127,11 +127,11 @@ export class WhatsAppAccountHealthService {
 
     try {
       // 3. Decrypt token bound to tenantId AAD
-      let accessToken = account.getDecryptedAccessToken();
-      if (!accessToken || accessToken.trim() === '') {
-        if (process.env.NODE_ENV !== 'production' && process.env.WHATSAPP_ACCESS_TOKEN) {
-          accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
-        }
+      let accessToken = '';
+      try {
+        accessToken = account.getDecryptedAccessToken();
+      } catch (decryptErr: any) {
+        logger.error(`[AccountHealth] Failed to decrypt access token for tenant ${tenantId}, account ${account._id}`);
       }
 
       if (!accessToken || accessToken.trim() === '') {

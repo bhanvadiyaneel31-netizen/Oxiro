@@ -14,6 +14,13 @@ import contactRoutes from './routes/contact.routes';
 import inboxRoutes from './routes/inbox.routes';
 import orderRoutes from './routes/order.routes';
 import authRoutes from './routes/auth.routes';
+import complianceRoutes from './routes/compliance.routes';
+import responseRoutes from './routes/response.routes';
+import followUpRoutes from './routes/followUp.routes';
+import autoReplyRoutes from './routes/autoReply.routes';
+import analyticsRoutes from './routes/analytics.routes';
+import billingRoutes from './routes/billing.routes';
+import interactiveExperienceRoutes from './routes/interactiveExperience.routes';
 import { authenticate, requireRole } from './middleware/auth.middleware';
 import { logger } from './utils/logger';
 import mongoose from 'mongoose';
@@ -26,6 +33,7 @@ import { getCampaignSchedulerWorker, closeCampaignSchedulerWorker } from './work
 import { campaignSchedulerService } from './services/campaign/campaignScheduler.service';
 import { whatsappAccountHealthService } from './services/security/whatsappAccountHealth.service';
 import { webhookReconciliationService } from './services/webhook/webhookReconciliation.service';
+import { campaignReconciliationService } from './services/campaign/campaignReconciliation.service';
 import { validateEnvironment } from './config/env';
 import { ensureTemplateIndexes } from './models/Template';
 
@@ -58,13 +66,52 @@ app.use(
 );
 app.use(express.urlencoded({ extended: true }));
 
-// 3. Health check endpoint (for deployment, Docker, or monitoring tools)
+// 3. Health check endpoints (Liveness, Readiness, and Operational Metrics)
+// Liveness: Confirms Node.js process is alive (does NOT fail on transient DB drops)
+const livenessHandler = (_req: Request, res: Response) => {
+  res.status(200).json({
+    status: 'ok',
+    service: 'wababa-whatsapp-webhook',
+    uptime: process.uptime(),
+    timestamp: new Date().toISOString(),
+  });
+};
+app.get('/health/live', livenessHandler);
+app.get('/health/liveness', livenessHandler);
+
+// Readiness: Confirms database dependency is connected and ready
+const readinessHandler = (_req: Request, res: Response) => {
+  const isDbConnected = mongoose.connection.readyState === 1;
+  if (!isDbConnected) {
+    res.status(503).json({
+      status: 'unready',
+      service: 'wababa-whatsapp-webhook',
+      uptime: process.uptime(),
+      timestamp: new Date().toISOString(),
+      database: { connected: false },
+      error: 'Database is not connected',
+    });
+    return;
+  }
+  res.status(200).json({
+    status: 'ready',
+    service: 'wababa-whatsapp-webhook',
+    uptime: process.uptime(),
+    timestamp: new Date().toISOString(),
+    database: { connected: true },
+  });
+};
+app.get('/health/ready', readinessHandler);
+app.get('/health/readiness', readinessHandler);
+
+// Combined Health endpoint (preserves full backward compatibility with monitoring consumers)
 app.get('/health', async (_req: Request, res: Response) => {
+  const isDbConnected = mongoose.connection.readyState === 1;
+  const statusCode = isDbConnected ? 200 : 503;
   try {
-    const isDbConnected = mongoose.connection.readyState === 1;
-    const metrics = await webhookReconciliationService.getWebhookMetrics();
-    res.status(200).json({
-      status: 'ok',
+    const metrics = isDbConnected ? await webhookReconciliationService.getWebhookMetrics() : null;
+    res.status(statusCode).json({
+      status: isDbConnected ? 'ok' : 'degraded',
       service: 'wababa-whatsapp-webhook',
       uptime: process.uptime(),
       timestamp: new Date().toISOString(),
@@ -74,13 +121,13 @@ app.get('/health', async (_req: Request, res: Response) => {
       metrics,
     });
   } catch (err: any) {
-    res.status(200).json({
-      status: 'ok',
+    res.status(statusCode).json({
+      status: isDbConnected ? 'ok' : 'degraded',
       service: 'wababa-whatsapp-webhook',
       uptime: process.uptime(),
       timestamp: new Date().toISOString(),
       database: {
-        connected: mongoose.connection.readyState === 1,
+        connected: isDbConnected,
       },
       metricsError: err?.message,
     });
@@ -90,6 +137,10 @@ app.get('/health', async (_req: Request, res: Response) => {
 // 4. Route Mounting
 // Authentication & Identity routes (public signup & login, protected me & api-keys)
 app.use('/api/auth', authRoutes);
+
+// Meta WhatsApp Tech Provider Compliance & Legal routes
+// Public endpoints required for Meta App Review, Privacy Policy, Terms, and Data Deletion Callback
+app.use('/api/compliance', complianceRoutes);
 
 // Meta WhatsApp Webhooks
 // GET  /webhooks/whatsapp -> Meta challenge verification
@@ -109,6 +160,12 @@ app.use('/api/segments', authenticate, segmentRoutes);
 app.use('/api/contacts', authenticate, contactRoutes);
 app.use('/api/inbox', authenticate, inboxRoutes);
 app.use('/api/orders', authenticate, orderRoutes);
+app.use('/api/responses', authenticate, responseRoutes);
+app.use('/api/follow-ups', authenticate, followUpRoutes);
+app.use('/api/auto-replies', authenticate, autoReplyRoutes);
+app.use('/api/interactive-experiences', authenticate, interactiveExperienceRoutes);
+app.use('/api/analytics', authenticate, analyticsRoutes);
+app.use('/api/billing', authenticate, requireRole('ADMIN'), billingRoutes);
 
 
 
@@ -138,9 +195,11 @@ const startServer = async () => {
     // 1. Enforce strict cryptographic secrets and configuration validation
     validateEnvironment();
 
-    await connectDatabase();
-    await verifyTransactionTopology();
-    await ensureTemplateIndexes({ throwOnDisconnected: true, mode: 'validate' });
+    await connectDatabase({ skipTopologyCheck: true });
+    await Promise.all([
+      verifyTransactionTopology(),
+      ensureTemplateIndexes({ throwOnDisconnected: true, mode: 'validate' }),
+    ]);
     getRedisClient();
     getOutboundQueue();
     getOutboundWorker();
@@ -149,6 +208,7 @@ const startServer = async () => {
     campaignSchedulerService.start();
     whatsappAccountHealthService.startPeriodicSweep();
     webhookReconciliationService.startPeriodicSweeper(30000);
+    campaignReconciliationService.startPeriodicSweeper(60000, 10);
 
     server = app.listen(PORT, () => {
       logger.info(`🚀 Wababa WhatsApp SaaS Backend running on http://localhost:${PORT}`);
@@ -184,6 +244,7 @@ const handleShutdown = async (signal: string) => {
     server.close(async () => {
       logger.info('HTTP server closed.');
       try {
+        campaignReconciliationService.stopPeriodicSweeper();
         webhookReconciliationService.stopPeriodicSweeper();
         whatsappAccountHealthService.stopPeriodicSweep();
         await campaignSchedulerService.stop();
@@ -201,6 +262,7 @@ const handleShutdown = async (signal: string) => {
     });
   } else {
     try {
+      campaignReconciliationService.stopPeriodicSweeper();
       webhookReconciliationService.stopPeriodicSweeper();
       whatsappAccountHealthService.stopPeriodicSweep();
       await campaignSchedulerService.stop();

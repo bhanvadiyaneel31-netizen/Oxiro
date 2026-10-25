@@ -210,10 +210,19 @@ export class WebhookReconciliationService {
     }
   }
 
+  private cachedMetrics: { metrics: WebhookMetrics; cachedAt: number } | null = null;
+  private readonly metricsCacheTtlMs = 5000;
+
   /**
    * Aggregates real-time operational metrics across webhook events, idempotency ledgers, and campaign reconciliation.
+   * Utilizes a lightweight 5-second TTL cache to prevent routine health checks from generating unnecessary database load.
    */
-  public async getWebhookMetrics(): Promise<WebhookMetrics> {
+  public async getWebhookMetrics(options?: { forceRefresh?: boolean }): Promise<WebhookMetrics> {
+    const nowMs = Date.now();
+    if (!options?.forceRefresh && this.cachedMetrics && nowMs - this.cachedMetrics.cachedAt < this.metricsCacheTtlMs) {
+      return this.cachedMetrics.metrics;
+    }
+
     const now = new Date();
 
     const [
@@ -246,7 +255,7 @@ export class WebhookReconciliationService {
 
     const campaignStats = campaignReconciliationService.getReconciliationStats();
 
-    return {
+    const metrics: WebhookMetrics = {
       pendingEvents,
       processingEvents,
       processedEvents,
@@ -259,6 +268,9 @@ export class WebhookReconciliationService {
       retryExhaustedCount,
       campaignReconciliationStats: campaignStats,
     };
+
+    this.cachedMetrics = { metrics, cachedAt: nowMs };
+    return metrics;
   }
 }
 

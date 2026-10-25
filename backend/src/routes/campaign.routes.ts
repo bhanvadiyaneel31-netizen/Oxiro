@@ -12,6 +12,7 @@ import {
   pauseCampaign,
   resumeCampaign,
   cancelCampaign,
+  reconcileCampaign,
   getCampaignRecipients,
 } from '../controllers/campaign.controller';
 import { requireRole } from '../middleware/auth.middleware';
@@ -89,6 +90,12 @@ router.post('/:id/resume', requireRole('ADMIN'), resumeCampaign);
  * Cancels a campaign (Admin only)
  */
 router.post('/:id/cancel', requireRole('ADMIN'), cancelCampaign);
+
+/**
+ * Route: POST /api/campaigns/:id/reconcile
+ * Authoritatively reconciles and recalculates aggregate campaign counters (Admin only)
+ */
+router.post('/:id/reconcile', requireRole('ADMIN'), reconcileCampaign);
 
 /**
  * Route: GET /api/campaigns/:id/recipients

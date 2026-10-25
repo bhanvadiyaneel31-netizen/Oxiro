@@ -1,32 +1,56 @@
-# React + TypeScript + Vite
+# Oxiro Frontend Web Application
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Modern Single-Page Application (SPA) built with **React 19**, **TypeScript**, and **Vite 8.3** for the Oxiro WhatsApp SaaS platform.
 
-Currently, two official plugins are available:
+For complete system architecture, see [ARCHITECTURE.md](../ARCHITECTURE.md).
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+---
 
-## React Compiler
+## 🧭 Navigation Modules
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+1. **Dashboard** (`DashboardView.tsx`): Paid revenue KPIs, order volume, active conversations, and WhatsApp channel health.
+2. **Team Inbox** (`TeamInbox.tsx`): Live chat thread, message composer, canned response shortcuts, and real-time Server-Sent Events (SSE).
+3. **Responses & Tasks** (`ResponsesView.tsx`): Classified customer responses (intent & sentiment) and actionable follow-up tasks.
+4. **Auto Replies** (`AutoRepliesView.tsx`): Keyword trigger rule builder, business-hours policies, and dry-run simulator.
+5. **Contacts & Leads** (`ContactsView.tsx`): Contact ledger, marketing consent tracking, opt-out management, and Customer 360 drawer.
+6. **Audience Segments** (`SegmentsView.tsx`): Rule-based contact filtering, tag inclusion/exclusion, and live preview drawer.
+7. **Broadcast Campaigns** (`CampaignsView.tsx`): Campaign wizard, audience selector, safety preflight check, test send, and dispatch grace period.
+8. **Templates** (`TemplatesView.tsx`): Meta WhatsApp template synchronization, category management, and variable configuration.
+9. **Orders & Commerce** (`OrdersView.tsx`): E-commerce order tracking, status state machine, and revenue calculation.
+10. **Settings & Channel** (`SettingsView.tsx`): WhatsApp Embedded Signup, Cloud API phone number registration, and team provisioning.
 
-## Expanding the Oxlint configuration
+---
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
+## 🚀 Getting Started
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+### 1. Prerequisites
+- **Node.js**: v22.x or higher
+- **npm**: v10.x or higher
+- Backend running at `http://localhost:5001`
+
+### 2. Installation
+```bash
+cd frontend
+npm install
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+### 3. Development Server
+```bash
+npm run dev
+```
+Access the application at `http://localhost:5173`.
+
+### 4. Build & Typecheck
+```bash
+# Typecheck
+npm run typecheck
+
+# Production build
+npm run build
+```
+
+### 5. Running Tests
+```bash
+# Run Vitest test suites (14 test files, 69 tests)
+npm test
+```

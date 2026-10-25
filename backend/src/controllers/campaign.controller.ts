@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { Types } from 'mongoose';
 import { campaignService } from '../services/campaign/campaign.service';
 import { campaignDispatchService } from '../services/campaign/campaignDispatch.service';
+import { campaignReconciliationService } from '../services/campaign/campaignReconciliation.service';
 import { logger } from '../utils/logger';
 
 /**
@@ -337,3 +338,32 @@ export const getCampaignRecipients = async (req: Request, res: Response): Promis
     res.status(400).json({ success: false, error: error.message });
   }
 };
+
+/**
+ * POST /api/campaigns/:id/reconcile
+ * Authoritatively recalculates and rebuilds campaign counters from canonical CampaignRecipient records (Admin only).
+ */
+export const reconcileCampaign = async (req: Request, res: Response): Promise<void> => {
+  try {
+    assertAdminRole(req);
+    const tenantId = extractTenantId(req);
+    const campaignId = req.params.id;
+
+    if (!campaignId || !Types.ObjectId.isValid(campaignId)) {
+      res.status(400).json({ success: false, error: 'Valid campaign ID is required' });
+      return;
+    }
+
+    const counters = await campaignReconciliationService.reconcileCampaign(tenantId, campaignId);
+    res.status(200).json({
+      success: true,
+      message: 'Campaign reconciled successfully',
+      counters,
+    });
+  } catch (error: any) {
+    logger.error('❌ [CampaignController] reconcileCampaign error:', error.message);
+    const statusCode = error.statusCode || (error.message?.includes('not found') ? 404 : 400);
+    res.status(statusCode).json({ success: false, error: error.message });
+  }
+};
+

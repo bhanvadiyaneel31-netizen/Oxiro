@@ -3,6 +3,7 @@ import { Conversation, IConversation } from '../../models/Conversation';
 import { Agent, IAgent } from '../../models/Agent';
 import { Tenant } from '../../models/Tenant';
 import { logger } from '../../utils/logger';
+import { inboxEventsService } from './inboxEvents.service';
 
 export interface AssignmentResult {
   assigned: boolean;
@@ -209,16 +210,84 @@ export class AssignmentService {
   }
 
   /**
+   * Resolves an authenticated user (by userId and/or email) to their verified active Agent profile within the tenant.
+   * Strictly tenant-scoped: requires tenantId and status: 'ACTIVE'.
+   * Never falls back across tenants or to inactive agents.
+   */
+  public async resolveAgentForUser(
+    tenantId: string | Types.ObjectId,
+    userId: string | Types.ObjectId,
+    userEmail?: string
+  ): Promise<IAgent | null> {
+    const tenantObjectId = new Types.ObjectId(String(tenantId));
+
+    // 1. Try resolving by explicit userId link
+    if (userId) {
+      const userObjectId = Types.ObjectId.isValid(String(userId))
+        ? new Types.ObjectId(String(userId))
+        : null;
+
+      const agentByUserId = await Agent.findOne({
+        tenantId: tenantObjectId,
+        status: 'ACTIVE',
+        $or: [
+          ...(userObjectId ? [{ userId: userObjectId }] : []),
+          { userId: String(userId) },
+        ],
+      });
+      if (agentByUserId) {
+        return agentByUserId;
+      }
+
+      // 2. Try resolving if userId directly matches Agent._id (direct Agent profile ID)
+      if (userObjectId) {
+        const agentById = await Agent.findOne({
+          _id: userObjectId,
+          tenantId: tenantObjectId,
+          status: 'ACTIVE',
+        });
+        if (agentById) {
+          return agentById;
+        }
+      }
+    }
+
+    // 3. Try resolving by verified email within tenant
+    // Strictly guard against resolving an agent profile explicitly bound to a different userId
+    if (userEmail && typeof userEmail === 'string' && userEmail.trim() !== '') {
+      const agentByEmail = await Agent.findOne({
+        tenantId: tenantObjectId,
+        email: userEmail.trim().toLowerCase(),
+        status: 'ACTIVE',
+      });
+      if (agentByEmail) {
+        if (agentByEmail.userId && userId) {
+          const boundUserIdStr = String(agentByEmail.userId);
+          const currentUserIdStr = String(userId);
+          if (boundUserIdStr !== currentUserIdStr) {
+            // Agent profile is explicitly bound to a different user! Reject.
+            return null;
+          }
+        }
+        return agentByEmail;
+      }
+    }
+
+    return null;
+  }
+
+  /**
    * Manually assigns a conversation to a specific agent within the same tenant.
+   * Resolves either direct Agent ID or linked User ID safely.
    */
   public async assignManually(
     tenantId: string | Types.ObjectId,
     conversationId: string | Types.ObjectId,
-    agentId: string | Types.ObjectId
+    agentOrUserId: string | Types.ObjectId,
+    userEmail?: string
   ): Promise<IConversation> {
     const tenantObjectId = new Types.ObjectId(String(tenantId));
     const conversationObjectId = new Types.ObjectId(String(conversationId));
-    const agentObjectId = new Types.ObjectId(String(agentId));
 
     // Verify conversation belongs to tenant
     const conversation = await Conversation.findOne({
@@ -229,12 +298,26 @@ export class AssignmentService {
       throw new Error(`Conversation not found for tenant`);
     }
 
-    // Verify agent belongs to tenant and is active
-    const agent = await Agent.findOne({
-      _id: agentObjectId,
-      tenantId: tenantObjectId,
-      status: 'ACTIVE',
-    });
+    // Resolve agent identity:
+    let agent: IAgent | null = null;
+
+    if (agentOrUserId) {
+      const isObjectId = Types.ObjectId.isValid(String(agentOrUserId));
+      if (isObjectId) {
+        // Direct Agent ID check
+        agent = await Agent.findOne({
+          _id: new Types.ObjectId(String(agentOrUserId)),
+          tenantId: tenantObjectId,
+          status: 'ACTIVE',
+        });
+      }
+
+      // If not resolved as direct Agent ID, resolve via User ID / email
+      if (!agent) {
+        agent = await this.resolveAgentForUser(tenantObjectId, agentOrUserId, userEmail);
+      }
+    }
+
     if (!agent) {
       throw new Error(`Active agent not found for tenant`);
     }
@@ -249,10 +332,13 @@ export class AssignmentService {
           assignmentStatus: 'ASSIGNED',
           assignedAgentId: agent._id,
           lastAssignmentMethod: 'MANUAL',
+          closedAt: null,
         },
       },
       { new: true }
-    );
+    )
+      .populate('contactId')
+      .populate('assignedAgentId', 'displayName email status isOnline');
 
     if (!updated) {
       throw new Error('Failed to update conversation assignment');
@@ -262,6 +348,13 @@ export class AssignmentService {
       tenantId: String(tenantObjectId),
       conversationId: String(conversationObjectId),
       agentId: String(agent._id),
+    });
+
+    inboxEventsService.emitToTenant(tenantObjectId, 'conversation.assigned', {
+      conversationId: String(conversationObjectId),
+      agentId: String(agent._id),
+      assignedAgentId: String(agent._id),
+      conversation: updated.toObject ? updated.toObject() : updated,
     });
 
     return updated;
@@ -300,6 +393,11 @@ export class AssignmentService {
     logger.info('🔓 [Assignment] Unassigned conversation', {
       tenantId: String(tenantObjectId),
       conversationId: String(conversationObjectId),
+    });
+
+    inboxEventsService.emitToTenant(tenantObjectId, 'conversation.unassigned', {
+      conversationId: String(conversationObjectId),
+      conversation: updated.toObject ? updated.toObject() : updated,
     });
 
     return updated;

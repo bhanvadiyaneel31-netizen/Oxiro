@@ -8,12 +8,15 @@ export type CampaignRecipientStatus =
   | 'SENT'
   | 'DELIVERED'
   | 'READ'
+  | 'REPLIED'
   | 'FAILED'
   | 'CANCELLED';
 
 export interface ICampaignRecipientCountersIncremented {
+  sent?: boolean;
   delivered?: boolean;
   read?: boolean;
+  replied?: boolean;
   failed?: boolean;
 }
 
@@ -31,6 +34,7 @@ export interface ICampaignRecipient extends Document {
   sentAt?: Date;
   deliveredAt?: Date;
   readAt?: Date;
+  repliedAt?: Date;
   failedAt?: Date;
   cancelledAt?: Date;
   outboundJobId?: string;
@@ -81,6 +85,7 @@ const CampaignRecipientSchema = new Schema<ICampaignRecipient>(
         'SENT',
         'DELIVERED',
         'READ',
+        'REPLIED',
         'FAILED',
         'CANCELLED',
       ],
@@ -94,14 +99,17 @@ const CampaignRecipientSchema = new Schema<ICampaignRecipient>(
     sentAt: { type: Date },
     deliveredAt: { type: Date },
     readAt: { type: Date },
+    repliedAt: { type: Date },
     failedAt: { type: Date },
     cancelledAt: { type: Date },
     outboundJobId: { type: String, trim: true },
     idempotencyKey: { type: String, trim: true },
     providerMessageId: { type: String, trim: true },
     countersIncremented: {
+      sent: { type: Boolean, default: false },
       delivered: { type: Boolean, default: false },
       read: { type: Boolean, default: false },
+      replied: { type: Boolean, default: false },
       failed: { type: Boolean, default: false },
     },
   },
@@ -122,6 +130,7 @@ CampaignRecipientSchema.index({ tenantId: 1, contactId: 1, createdAt: -1 });
 CampaignRecipientSchema.index({ tenantId: 1, campaignId: 1, _id: 1 });
 CampaignRecipientSchema.index({ tenantId: 1, idempotencyKey: 1 }, { sparse: true });
 CampaignRecipientSchema.index({ tenantId: 1, providerMessageId: 1 }, { sparse: true });
+CampaignRecipientSchema.index({ tenantId: 1, sentAt: 1 });
 
 export const CampaignRecipient =
   mongoose.models.CampaignRecipient ||

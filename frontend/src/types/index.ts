@@ -23,25 +23,81 @@ export interface AuthResponse {
   error?: string;
 }
 
+export type ContactStage =
+  | 'NEW_LEAD'
+  | 'LEAD'
+  | 'CONTACTED'
+  | 'DEMO'
+  | 'CLIENT'
+  | 'NOT_INTERESTED';
+
 export interface Contact {
   _id: string;
+  tenantId?: string;
   phone: string;
   name?: string;
-  stage?: string;
+  email?: string;
+  stage?: ContactStage | string;
   tags?: string[];
   optedOut?: boolean;
+  optedOutAt?: string;
+  optOutSource?: string;
+  optOutProof?: string;
+  reOptInAt?: string;
+  reOptInProof?: string;
+  marketingConsent?: boolean;
+  utilityConsent?: boolean;
+  lastActivityAt?: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface Agent {
   _id: string;
+  userId?: string;
   displayName: string;
+  name?: string;
   email: string;
+  role?: string;
   status?: string;
   isOnline?: boolean;
 }
 
 export type ConversationStatus = 'OPEN' | 'CLOSED';
 export type AssignmentStatus = 'UNASSIGNED' | 'ASSIGNED';
+
+export type OperationalStatus =
+  | 'ALL'
+  | 'DUE_TODAY'
+  | 'OVERDUE'
+  | 'NEEDS_REPLY'
+  | 'CLOSING_SOON'
+  | 'WAITING';
+
+export interface InboxFilterOptions {
+  stages: ContactStage[];
+  tags: string[];
+  agents: Agent[];
+  campaigns: Array<{ _id: string; name: string; status: string; createdAt: string }>;
+  operationalStatuses: Array<{ id: OperationalStatus; label: string }>;
+}
+
+export interface ConversationFilterParams {
+  status?: 'OPEN' | 'CLOSED';
+  operationalStatus?: OperationalStatus;
+  assignmentStatus?: 'UNASSIGNED' | 'ASSIGNED';
+  assignedAgentId?: string;
+  agent?: string;
+  stage?: string;
+  tags?: string[] | string;
+  campaignId?: string;
+  search?: string;
+  unreadOnly?: boolean;
+  cursor?: string;
+  limit?: number;
+  sortBy?: 'lastMessageAt' | 'createdAt' | 'unreadCount';
+  sortOrder?: 'asc' | 'desc';
+}
 
 export interface Conversation {
   _id: string;
@@ -59,16 +115,82 @@ export interface Conversation {
   unreadCount: number;
   lastMessagePreview?: string;
   lastMessageAt?: string;
+  conversationWindowUntil?: string;
   lastMessageDirection?: 'INBOUND' | 'OUTBOUND';
   botPausedUntil?: string;
   handoffWindowMinutes?: number;
+  isMarkedUnread?: boolean;
+  markedUnreadAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
+export interface EligibleTemplatesResponse {
+  success: boolean;
+  isWindowOpen: boolean;
+  windowUntil: string | null;
+  canSendFreeForm: boolean;
+  optedOut: boolean;
+  contact: {
+    _id: string;
+    phone: string;
+    name?: string;
+    optedOut: boolean;
+  };
+  whatsappAccount?: {
+    _id?: string;
+    wabaId?: string;
+    name?: string;
+  };
+  templates: Template[];
+}
+
+export interface SendHumanMessagePayload {
+  agentId?: string;
+  message?: string;
+  type?: 'TEXT' | 'IMAGE' | 'VIDEO' | 'AUDIO' | 'DOCUMENT' | 'TEMPLATE';
+  mediaUrl?: string;
+  templateId?: string;
+  templateName?: string;
+  language?: string;
+  parameters?: string[];
+  idempotencyKey?: string;
+  replyToMessageId?: string;
+}
+
 export type MessageDirection = 'INBOUND' | 'OUTBOUND';
-export type MessageType = 'TEXT' | 'IMAGE' | 'VIDEO' | 'AUDIO' | 'DOCUMENT' | 'TEMPLATE';
-export type MessageDeliveryStatus = 'PENDING' | 'SENT' | 'DELIVERED' | 'READ' | 'FAILED' | 'RECEIVED';
+export type MessageType =
+  | 'TEXT'
+  | 'IMAGE'
+  | 'VIDEO'
+  | 'AUDIO'
+  | 'DOCUMENT'
+  | 'LOCATION'
+  | 'CONTACT'
+  | 'STICKER'
+  | 'TEMPLATE'
+  | 'INTERACTIVE'
+  | 'UNKNOWN';
+export type MessageDeliveryStatus = 'PENDING' | 'ACCEPTED' | 'SENT' | 'DELIVERED' | 'READ' | 'FAILED' | 'RECEIVED' | 'UNCERTAIN';
+
+export interface MessageMedia {
+  mediaId?: string;
+  mimeType?: string;
+  filename?: string;
+  sha256?: string;
+  fileSize?: number;
+}
+
+export interface QuotedMessage {
+  _id?: string;
+  whatsappMessageId?: string;
+  body?: string;
+  type?: MessageType;
+  direction?: MessageDirection;
+  senderName?: string;
+  mediaUrl?: string;
+  unavailable?: boolean;
+}
 
 export interface Message {
   _id: string;
@@ -77,11 +199,21 @@ export interface Message {
   whatsappMessageId?: string;
   direction: MessageDirection;
   type: MessageType;
-  body?: string;
+  body: string;
   mediaUrl?: string;
+  caption?: string;
+  media?: MessageMedia;
   status: MessageDeliveryStatus;
   source?: 'HUMAN_AGENT' | 'BOT' | 'CAMPAIGN';
   agentId?: string;
+  context?: {
+    messageId?: string;
+    from?: string;
+    forwarded?: boolean;
+    frequentlyForwarded?: boolean;
+  };
+  replyToMessageId?: string;
+  quotedMessage?: QuotedMessage;
   createdAt: string;
   updatedAt: string;
 }
@@ -103,10 +235,13 @@ export interface CannedResponse {
   _id: string;
   tenantId: string;
   shortcut: string;
-  title: string;
+  name?: string;
+  title?: string;
   content: string;
   category?: string;
   tags?: string[];
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface Customer360Profile {
@@ -184,7 +319,13 @@ export type InboxEventType =
   | 'message.received'
   | 'message.sent'
   | 'message.status.updated'
-  | 'note.created';
+  | 'note.created'
+  | 'response.received'
+  | 'response.updated'
+  | 'followup.created'
+  | 'followup.updated'
+  | 'followup.deleted'
+  | 'contact.updated';
 
 export interface InboxEventPayload {
   tenantId: string;
@@ -192,3 +333,870 @@ export interface InboxEventPayload {
   data: any;
   timestamp: string;
 }
+
+// ─── Campaign Types ──────────────────────────────────────────────────────────
+
+export type CampaignStatus =
+  | 'DRAFT'
+  | 'PENDING_TEST'
+  | 'READY_TO_DEPLOY'
+  | 'SCHEDULED'
+  | 'UNDO_GRACE_WINDOW'
+  | 'DISPATCHING'
+  | 'PAUSED'
+  | 'COMPLETED'
+  | 'CANCELLED'
+  | 'FAILED'
+  | 'VALIDATING'
+  | 'READY'
+  | 'TEST_SENT'
+  | 'GRACE_PERIOD';
+
+export interface CampaignCounters {
+  targeted: number;
+  eligible: number;
+  excluded: number;
+  queued: number;
+  sent: number;
+  delivered?: number;
+  read?: number;
+  replied?: number;
+  failed: number;
+  cancelled?: number;
+}
+
+export interface CampaignSafetySummary {
+  totalAudience: number;
+  eligibleContacts: number;
+  excludedContacts: number;
+  missingConsentCount: number;
+  optedOutCount: number;
+  frequencyCapCount: number;
+  invalidPhoneCount: number;
+  duplicatePhoneCount: number;
+  otherExclusionsCount: number;
+  calculatedAt?: string;
+}
+
+export interface CampaignSchedule {
+  isScheduled: boolean;
+  scheduledAt?: string;
+  timezonePolicy?: string;
+}
+
+export interface Campaign {
+  _id: string;
+  tenantId: string;
+  name: string;
+  description?: string;
+  status: CampaignStatus;
+  templateId: string | Template;
+  templateName?: string;
+  templateLanguage?: string;
+  segmentId?: string | Segment;
+  audience?: {
+    filterType: string;
+    segmentId?: string;
+    tags?: string[];
+    stage?: string[];
+    hasMarketingConsent?: boolean;
+  };
+  schedule?: CampaignSchedule;
+  counters: CampaignCounters;
+  safetySummary?: CampaignSafetySummary;
+  testSentTo?: string[];
+  reconciledAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CampaignRecipient {
+  _id: string;
+  campaignId: string;
+  contactId: string | Contact;
+  phone: string;
+  status: 'PENDING' | 'ELIGIBLE' | 'EXCLUDED' | 'QUEUED' | 'SENT' | 'DELIVERED' | 'READ' | 'FAILED' | 'CANCELLED';
+  providerMessageId?: string;
+  failureReason?: string;
+  sentAt?: string;
+  deliveredAt?: string;
+  readAt?: string;
+  failedAt?: string;
+  createdAt: string;
+}
+
+// ─── Template Types ──────────────────────────────────────────────────────────
+
+export type TemplateCategory = 'MARKETING' | 'UTILITY' | 'AUTHENTICATION';
+export type TemplateStatus =
+  | 'DRAFT'
+  | 'SUBMISSION_PENDING'
+  | 'SUBMITTED'
+  | 'PENDING'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'PAUSED'
+  | 'DISABLED'
+  | 'ARCHIVED';
+
+export type TemplateComponentType = 'HEADER' | 'BODY' | 'FOOTER' | 'BUTTONS' | 'CAROUSEL';
+
+export interface TemplateCardComponent {
+  type: 'HEADER' | 'BODY' | 'BUTTONS';
+  format?: 'TEXT' | 'IMAGE' | 'VIDEO' | 'DOCUMENT';
+  text?: string;
+  buttons?: Array<{
+    type: 'QUICK_REPLY' | 'URL' | 'PHONE_NUMBER';
+    text: string;
+    url?: string;
+    phoneNumber?: string;
+  }>;
+}
+
+export interface TemplateCard {
+  components: TemplateCardComponent[];
+}
+
+export interface TemplateComponent {
+  type: TemplateComponentType;
+  format?: 'TEXT' | 'IMAGE' | 'VIDEO' | 'DOCUMENT';
+  text?: string;
+  buttons?: Array<{
+    type: 'QUICK_REPLY' | 'URL' | 'PHONE_NUMBER';
+    text: string;
+    url?: string;
+    phoneNumber?: string;
+  }>;
+  cards?: TemplateCard[];
+  example?: any;
+}
+
+export interface Template {
+  _id: string;
+  tenantId: string;
+  name: string;
+  language: string;
+  category: TemplateCategory;
+  status: TemplateStatus;
+  providerTemplateId?: string;
+  components: TemplateComponent[];
+  variableCount: number;
+  rejectionReason?: string;
+  submittedAt?: string;
+  approvedAt?: string;
+  rejectedAt?: string;
+  lastSyncedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ─── Segment Types ───────────────────────────────────────────────────────────
+
+export interface SegmentCondition {
+  field: string;
+  operator: string;
+  value?: any;
+}
+
+export interface Segment {
+  _id: string;
+  tenantId: string;
+  name: string;
+  description?: string;
+  type: 'DYNAMIC' | 'STATIC';
+  matchType?: 'ALL' | 'ANY';
+  conditions?: SegmentCondition[];
+  estimatedCount?: number;
+  contactCount?: number;
+  status?: 'ACTIVE' | 'ARCHIVED';
+  lastCalculatedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ─── Order & Commerce Types ──────────────────────────────────────────────────
+
+export type OrderStatus =
+  | 'PENDING'
+  | 'CONFIRMED'
+  | 'PROCESSING'
+  | 'SHIPPED'
+  | 'DELIVERED'
+  | 'CANCELLED';
+
+export type PaymentStatus =
+  | 'PENDING'
+  | 'PAID'
+  | 'FAILED'
+  | 'REFUNDED'
+  | 'PARTIALLY_PAID';
+
+export interface OrderItem {
+  name: string;
+  sku?: string;
+  quantity: number;
+  unitPrice: number; // in minor units (e.g. paise / cents)
+  total: number;     // in minor units
+}
+
+export interface Order {
+  _id: string;
+  tenantId: string;
+  orderNumber: string;
+  contactId: string | Contact;
+  conversationId?: string;
+  assignedAgentId?: string | Agent;
+  items: OrderItem[];
+  currency: string;
+  subtotal: number;
+  discount: number;
+  tax: number;
+  shippingFee: number;
+  total: number;
+  status: OrderStatus;
+  paymentStatus: PaymentStatus;
+  paymentMethod?: string;
+  source: 'MANUAL' | 'WHATSAPP' | 'API' | 'WEBSITE' | 'OTHER';
+  notes?: string;
+  notificationHistory?: Array<{
+    templateName: string;
+    sentAt: string;
+    status: string;
+    whatsappMessageId?: string;
+  }>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RevenueSummary {
+  tenantId: string;
+  currency: string;
+  dateRange: { from: string; to: string };
+  totalRevenueMinorUnits: number;
+  refundedAmountMinorUnits: number;
+  totalOrders: number;
+  paidOrders: number;
+  pendingPaymentOrders: number;
+  cancelledOrders: number;
+  refundedOrders: number;
+  netRevenueMinorUnits: number;
+  averageOrderValueMinorUnits: number;
+}
+
+// ─── WhatsApp Onboarding & Health Types ──────────────────────────────────────
+
+export interface WhatsAppPhoneNumber {
+  _id: string;
+  phoneNumberId: string;
+  displayPhoneNumber: string;
+  verifiedName?: string;
+  qualityRating?: string;
+  codeVerificationStatus?: string;
+  status: 'ACTIVE' | 'PENDING' | 'DISCONNECTED';
+}
+
+export interface WhatsAppOnboardingStatus {
+  connected: boolean;
+  account?: {
+    wabaId: string;
+    businessId?: string;
+    name?: string;
+    status: string;
+    health?: {
+      healthStatus: 'HEALTHY' | 'DEGRADED' | 'EXPIRED' | 'REVOKED' | 'INVALID' | 'UNKNOWN';
+      lastCheckedAt?: string;
+      consecutiveFailures: number;
+      reconnectionRequired: boolean;
+      lastAuthErrorMessage?: string;
+    };
+  };
+  phoneNumbers?: WhatsAppPhoneNumber[];
+}
+
+// ─── Responses and Follow-ups Types ──────────────────────────────────────────
+
+export type ResponseSentiment = 'POSITIVE' | 'NEUTRAL' | 'NEGATIVE' | 'QUESTION';
+
+export type ResponseIntent =
+  | 'INTERESTED'
+  | 'NOT_INTERESTED'
+  | 'QUESTION'
+  | 'SUPPORT'
+  | 'OPT_OUT'
+  | 'GENERAL';
+
+export type ResponseStatus =
+  | 'NEW'
+  | 'ASSIGNED'
+  | 'FOLLOW_UP_SCHEDULED'
+  | 'HANDLED'
+  | 'ARCHIVED';
+
+export interface CustomerResponse {
+  _id: string;
+  tenantId: string;
+  contactId: Contact | string;
+  conversationId: Conversation | string;
+  messageId: string;
+  providerMessageId?: string;
+  campaignId?: any;
+  campaignRecipientId?: string;
+  campaignName?: string;
+  contactPhone: string;
+  contactName?: string;
+  responseText: string;
+  receivedAt: string;
+  sentiment: ResponseSentiment;
+  intent: ResponseIntent;
+  status: ResponseStatus;
+  assignedAgentId?: Agent | string | null;
+  followUpId?: FollowUp | string | null;
+  metadata?: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type FollowUpPriority = 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
+
+export type FollowUpStatus =
+  | 'PENDING'
+  | 'IN_PROGRESS'
+  | 'COMPLETED'
+  | 'CANCELLED'
+  | 'SNOOZED';
+
+export type FollowUpType =
+  | 'MANUAL_FOLLOWUP'
+  | 'CALL'
+  | 'WHATSAPP_MESSAGE'
+  | 'CAMPAIGN_RESPONSE'
+  | 'ORDER_ISSUE';
+
+export interface FollowUp {
+  _id: string;
+  tenantId: string;
+  contactId: Contact | string;
+  conversationId: Conversation | string;
+  campaignId?: any;
+  responseId?: CustomerResponse | string | null;
+  assignedAgentId?: Agent | string | null;
+  title: string;
+  description?: string;
+  dueAt: string;
+  priority: FollowUpPriority;
+  status: FollowUpStatus;
+  type: FollowUpType;
+  snoozedUntil?: string | null;
+  snoozeCount: number;
+  completedAt?: string | null;
+  completedBy?: any;
+  completionNotes?: string;
+  cancelledAt?: string | null;
+  cancelledReason?: string;
+  metadata?: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ResponseStats {
+  total: number;
+  byStatus: Record<ResponseStatus, number>;
+  byIntent: Record<ResponseIntent, number>;
+  bySentiment: Record<ResponseSentiment, number>;
+  campaignAttributedCount: number;
+  organicCount: number;
+}
+
+export interface FollowUpStats {
+  total: number;
+  pending: number;
+  inProgress: number;
+  overdue: number;
+  dueToday: number;
+  completed: number;
+  snoozed: number;
+  cancelled: number;
+  urgentOrHighCount: number;
+}
+
+// ─── Auto Replies & Keyword Triggers ─────────────────────────────────────────
+
+export type AutoReplyTriggerType = 'KEYWORD' | 'INTENT' | 'DEFAULT_FALLBACK';
+export type AutoReplyMatchType = 'EXACT' | 'CONTAINS' | 'STARTS_WITH' | 'REGEX';
+export type BusinessHoursPolicy = 'ALWAYS' | 'WITHIN_HOURS' | 'OUTSIDE_HOURS';
+
+export interface WorkingHourSchedule {
+  dayOfWeek: number; // 0 = Sun, 1 = Mon, ..., 6 = Sat
+  isOpen: boolean;
+  openTime: string; // HH:mm
+  closeTime: string; // HH:mm
+}
+
+export interface AutoReplyActions {
+  sendReply?: {
+    enabled: boolean;
+    message: string;
+  };
+  assignAgent?: {
+    enabled: boolean;
+    agentId?: string | null;
+  };
+  pauseBot?: {
+    enabled: boolean;
+    handoffMinutes?: number;
+  };
+  createFollowUp?: {
+    enabled: boolean;
+    title: string;
+    dueInHours?: number;
+    priority?: FollowUpPriority;
+    type?: FollowUpType;
+  };
+  addTags?: {
+    enabled: boolean;
+    tags: string[];
+  };
+}
+
+export interface AutoReplyRule {
+  _id: string;
+  tenantId: string;
+  name: string;
+  description?: string;
+  enabled: boolean;
+  priority: number;
+  triggerType: AutoReplyTriggerType;
+  keywords: string[];
+  matchType: AutoReplyMatchType;
+  intents: ResponseIntent[];
+  businessHoursPolicy: BusinessHoursPolicy;
+  timezone: string;
+  workingHours: WorkingHourSchedule[];
+  actions: AutoReplyActions;
+  cooldownMinutes: number;
+  stopProcessing: boolean;
+  executionCount: number;
+  lastTriggeredAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RuleMatchEvaluation {
+  matched: boolean;
+  reason?: string;
+  matchedKeyword?: string;
+  matchedIntent?: ResponseIntent;
+  businessHoursResult: {
+    isWithinHours: boolean;
+    localTimeStr: string;
+    dayOfWeek: number;
+    timezone: string;
+  };
+}
+
+export interface RuleSimulationResult {
+  ruleId: string;
+  ruleName: string;
+  priority: number;
+  triggerType: AutoReplyTriggerType;
+  enabled: boolean;
+  businessHoursPolicy: BusinessHoursPolicy;
+  matchResult: RuleMatchEvaluation;
+  cooldownActive: boolean;
+  wouldExecute: boolean;
+  actionsPreview: Record<string, unknown>;
+}
+
+export interface SimulationReport {
+  timestamp: string;
+  input: {
+    messageText: string;
+    classifiedIntent: ResponseIntent;
+    simulatedDate: string;
+    contactId?: string;
+  };
+  totalRulesEvaluated: number;
+  matchedRule: RuleSimulationResult | null;
+  ruleEvaluations: RuleSimulationResult[];
+}
+
+// ─── Reports & Analytics Types ──────────────────────────────────────────────
+
+export type AnalyticsDateRangePreset = 'today' | 'yesterday' | 'last7days' | 'last30days' | 'custom';
+
+export interface AnalyticsDateRange {
+  preset: AnalyticsDateRangePreset;
+  from: string;
+  to: string;
+}
+
+export interface CampaignRateSummary {
+  totalCampaigns: number;
+  targeted: number;
+  sent: number;
+  delivered: number;
+  read: number;
+  replied: number;
+  failed: number;
+  deliveryRate: number;
+  readRate: number;
+  replyRate: number;
+  failureRate: number;
+}
+
+export interface CampaignComparisonItem {
+  id: string;
+  name: string;
+  status: string;
+  createdAt: string;
+  templateName: string;
+  templateId?: string;
+  targeted: number;
+  sent: number;
+  delivered: number;
+  read: number;
+  replied: number;
+  failed: number;
+  deliveryRate: number;
+  readRate: number;
+  replyRate: number;
+  failureRate: number;
+}
+
+export interface CampaignAnalyticsResponse {
+  success: boolean;
+  data: {
+    dateRange: AnalyticsDateRange;
+    summary: CampaignRateSummary;
+    campaigns: CampaignComparisonItem[];
+    pagination: {
+      total: number;
+      page: number;
+      limit: number;
+      totalPages: number;
+    };
+  };
+}
+
+export interface AudienceAnalyticsResponse {
+  success: boolean;
+  data: {
+    dateRange: AnalyticsDateRange;
+    totalContacts: number;
+    newContactsInPeriod: number;
+    stageDistribution: Record<string, number>;
+    compliance: {
+      optedOut: number;
+      nonOptedOut: number;
+      marketingConsentGiven: number;
+      marketingConsentNotRecorded: number;
+    };
+    segments: Array<{
+      id: string;
+      name: string;
+      type: string;
+      contactCount: number;
+      lastCalculatedAt?: string;
+    }>;
+  };
+}
+
+export interface ResponseAnalyticsResponse {
+  success: boolean;
+  data: {
+    dateRange: AnalyticsDateRange;
+    responses: {
+      total: number;
+      attributedToCampaigns: number;
+      organic: number;
+      byIntent: Record<string, number>;
+      bySentiment: Record<string, number>;
+    };
+    followUps: {
+      totalCreatedInPeriod: number;
+      byStatus: Record<string, number>;
+      overdueTasks: number;
+      completionRate: number;
+    };
+  };
+}
+
+export interface AnalyticsOverviewResponse {
+  success: boolean;
+  data: {
+    dateRange: AnalyticsDateRange;
+    campaigns: CampaignRateSummary;
+    audience: {
+      totalContacts: number;
+      newContactsInPeriod: number;
+      optedOutCount: number;
+      activeMarketingConsentCount: number;
+    };
+    responses: {
+      totalInPeriod: number;
+      campaignAttributedCount: number;
+      campaignAttributionRate: number;
+    };
+    followUps: {
+      totalCreatedInPeriod: number;
+      completedCount: number;
+      overdueCount: number;
+      completionRate: number;
+    };
+  };
+}
+
+// ============================================================================
+// BILLING & SUBSCRIPTION TYPES
+// ============================================================================
+
+export type SubscriptionStatus =
+  | 'TRIALING'
+  | 'ACTIVE'
+  | 'PAST_DUE'
+  | 'UNPAID'
+  | 'CANCELLED'
+  | 'EXPIRED';
+
+export type BillingInterval = 'MONTHLY' | 'ANNUAL';
+
+export interface IPlanPricing {
+  interval: BillingInterval;
+  priceMinorUnits?: number;
+  currency?: string;
+  isConfiguredPrice: boolean;
+}
+
+export interface IPlanLimits {
+  maxContacts?: number;
+  maxActiveAgents?: number;
+  maxCampaignMessagesPerMonth?: number;
+}
+
+export interface IPlanFeatures {
+  customTemplates: boolean;
+  autoReplies: boolean;
+  advancedAnalytics: boolean;
+  prioritySupport: boolean;
+  webhooks: boolean;
+}
+
+export interface PlanConfig {
+  id: string;
+  name: string;
+  description: string;
+  tier: number;
+  isTrial?: boolean;
+  trialDurationDays?: number;
+  pricing: IPlanPricing[];
+  limits: IPlanLimits;
+  features: IPlanFeatures;
+  isAvailableForSelection: boolean;
+  badge?: string;
+}
+
+export interface Subscription {
+  _id: string;
+  tenantId: string;
+  planId: string;
+  status: SubscriptionStatus;
+  billingInterval?: BillingInterval;
+  currentPeriodStart: string;
+  currentPeriodEnd: string;
+  trialEndsAt?: string;
+  cancelAtPeriodEnd: boolean;
+  cancelledAt?: string;
+  endedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface QuotaMetric {
+  current: number;
+  limit: number | null;
+  isConfigured: boolean;
+  isUnlimited: boolean;
+  remainingCapacity: number | null;
+  percentUsed: number | null;
+  warning: boolean;
+}
+
+export interface TenantUsageSummary {
+  contacts: QuotaMetric;
+  activeSeats: QuotaMetric;
+  monthlyCampaignMessages: QuotaMetric;
+  period: {
+    start: string;
+    end: string;
+  };
+}
+
+export interface BillingOverview {
+  subscription: Subscription;
+  plan: PlanConfig;
+  usage: TenantUsageSummary;
+  trial: {
+    isTrial: boolean;
+    daysRemaining: number | null;
+    trialEndsAt: string | null;
+  };
+}
+
+export interface BillingOverviewResponse {
+  success: boolean;
+  data: BillingOverview;
+}
+
+export interface PlansResponse {
+  success: boolean;
+  data: PlanConfig[];
+}
+
+export type InvoiceStatus = 'DRAFT' | 'OPEN' | 'PAID' | 'UNCOLLECTIBLE' | 'VOID';
+
+export interface Invoice {
+  _id: string;
+  tenantId: string;
+  invoiceNumber: string;
+  amountMinorUnits: number;
+  currency: string;
+  status: InvoiceStatus;
+  issuedAt: string;
+  dueAt?: string;
+  paidAt?: string;
+  periodStart?: string;
+  periodEnd?: string;
+  downloadUrl?: string;
+  notes?: string;
+}
+
+export interface InvoicesResponse {
+  success: boolean;
+  data: Invoice[];
+  meta: {
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  };
+}
+
+export interface UpgradeInquiryRequest {
+  requestedPlanId: string;
+  contactEmail: string;
+  companyName?: string;
+  contactPhone?: string;
+  notes?: string;
+}
+
+export interface UpgradeInquiryResponse {
+  success: boolean;
+  data: {
+    success: boolean;
+    inquiryId: string;
+    message: string;
+    isDuplicate?: boolean;
+  };
+}
+
+export type InteractiveActionType = 'TEMPLATE' | 'TEXT' | 'HUMAN_HANDOFF' | 'FOLLOW_UP';
+
+export interface InteractiveButton {
+  id: string;
+  title: string;
+}
+
+export interface InteractiveCarouselCardConfig {
+  cardIndex: number;
+  headerImage?: {
+    mediaUrl?: string;
+    mediaId?: string;
+    link?: string;
+    id?: string;
+  };
+  parameters?: string[];
+  buttons?: Array<{
+    type?: string;
+    subType?: string;
+    index?: number | string;
+    payload?: string;
+    text?: string;
+  }>;
+}
+
+export interface InteractiveButtonAction {
+  buttonId: string;
+  actionType: InteractiveActionType;
+  templateId?: string;
+  templateName?: string;
+  templateLanguage?: string;
+  templateParameters?: string[];
+  templateHeaderImage?: {
+    mediaUrl?: string;
+    mediaId?: string;
+    link?: string;
+    id?: string;
+  };
+  templateCarouselCards?: InteractiveCarouselCardConfig[];
+  textMessage?: string;
+  agentId?: string;
+  handoffMinutes?: number;
+  followUpTitle?: string;
+  followUpDueHours?: number;
+}
+
+export interface InteractiveFallbackAction {
+  enabled: boolean;
+  actionType: 'TEXT' | 'TEMPLATE' | 'HUMAN_HANDOFF';
+  textMessage?: string;
+  templateId?: string;
+  handoffMinutes?: number;
+}
+
+export interface InteractiveWelcomeMessage {
+  headerText?: string;
+  bodyText: string;
+  footerText?: string;
+  buttons: InteractiveButton[];
+}
+
+export interface InteractiveExperience {
+  _id: string;
+  tenantId: string;
+  name: string;
+  description?: string;
+  enabled: boolean;
+  triggerKeywords: string[];
+  triggerOnNewConversation: boolean;
+  welcomeMessage: InteractiveWelcomeMessage;
+  buttonActions: InteractiveButtonAction[];
+  fallbackAction: InteractiveFallbackAction;
+  executionCount: number;
+  lastTriggeredAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface InteractiveExperiencesResponse {
+  success: boolean;
+  experiences: InteractiveExperience[];
+}
+
+export interface SingleInteractiveExperienceResponse {
+  success: boolean;
+  experience: InteractiveExperience;
+}
+
+export interface InteractivePresetResponse {
+  success: boolean;
+  preset: {
+    name: string;
+    description: string;
+    triggerKeywords: string[];
+    welcomeMessage: InteractiveWelcomeMessage;
+    buttonActions: InteractiveButtonAction[];
+    fallbackAction: InteractiveFallbackAction;
+  };
+}
+
+

@@ -12,7 +12,17 @@ export type InboxEventType =
   | 'message.received'
   | 'message.sent'
   | 'message.status.updated'
-  | 'note.created';
+  | 'note.created'
+  | 'contact.updated'
+  | 'response.received'
+  | 'response.updated'
+  | 'followup.created'
+  | 'followup.updated'
+  | 'followup.deleted'
+  | 'autoreply.triggered'
+  | 'autoreply.rule_created'
+  | 'autoreply.rule_updated'
+  | 'autoreply.rule_deleted';
 
 export interface InboxEventPayload {
   tenantId: string;

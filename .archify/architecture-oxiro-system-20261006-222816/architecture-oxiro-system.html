@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="generator" content="archify 3.0.1">
   <meta name="archify-reader-contract" content="declared-wide-v1">
-  <title>Oxiro WhatsApp SaaS — System Architecture Diagram</title>
+  <title>Oxiro WhatsApp SaaS — System Architecture &amp; Workflow Diagram</title>
   <script>
     // Resolve the theme before first paint so light-preference users don't
     // see a dark flash. The toolbar script below re-applies with UI state.
@@ -4978,17 +4978,17 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
            data-preset-badge-blueprint="BLUEPRINT / REV 01"
            data-preset-badge-editorial="EDITORIAL / FIELD NOTE">
         <div class="pulse-dot"></div>
-        <h1>Oxiro WhatsApp SaaS — System Architecture</h1>
+        <h1>Oxiro WhatsApp SaaS — System Architecture &amp; Workflow</h1>
       </div>
     </div>
 
-    <script id="archify-source-evidence-data" type="application/json">{"schemaVersion":1,"verified":true,"repository":{"url":"https://github.com/bhanvadiyaneel31-netizen/Oxiro","revision":"fb1404acf495c6b102d3e9716b0ffe7ecd948446","shortRevision":"fb1404a","label":"bhanvadiyaneel31-netizen/Oxiro","href":"https://github.com/bhanvadiyaneel31-netizen/Oxiro/tree/fb1404acf495c6b102d3e9716b0ffe7ecd948446"},"referenceCount":14,"nodes":{"api_gateway":[{"path":"backend/src/server.ts","line":23,"endLine":86,"label":"Express Server \u0026 Route Mounts","href":"https://github.com/bhanvadiyaneel31-netizen/Oxiro/blob/fb1404acf495c6b102d3e9716b0ffe7ecd948446/backend/src/server.ts#L23-L86"}],"campaign_engine":[{"path":"backend/src/services/campaign/campaign.service.ts","line":39,"endLine":95,"label":"Campaign Lifecycle Service","href":"https://github.com/bhanvadiyaneel31-netizen/Oxiro/blob/fb1404acf495c6b102d3e9716b0ffe7ecd948446/backend/src/services/campaign/campaign.service.ts#L39-L95"}],"team_inbox":[{"path":"backend/src/services/inbox/inbox.service.ts","line":36,"endLine":105,"label":"Team Inbox Service","href":"https://github.com/bhanvadiyaneel31-netizen/Oxiro/blob/fb1404acf495c6b102d3e9716b0ffe7ecd948446/backend/src/services/inbox/inbox.service.ts#L36-L105"}],"commerce_service":[{"path":"backend/src/services/orders/order.service.ts","line":42,"endLine":110,"label":"Order Service \u0026 State Machine","href":"https://github.com/bhanvadiyaneel31-netizen/Oxiro/blob/fb1404acf495c6b102d3e9716b0ffe7ecd948446/backend/src/services/orders/order.service.ts#L42-L110"}],"outbound_queue":[{"path":"backend/src/queues/outbound.queue.ts","line":44,"endLine":85,"label":"BullMQ Outbound Queue","href":"https://github.com/bhanvadiyaneel31-netizen/Oxiro/blob/fb1404acf495c6b102d3e9716b0ffe7ecd948446/backend/src/queues/outbound.queue.ts#L44-L85"}],"compliance_guard":[{"path":"backend/src/services/outbound/outboundEligibility.service.ts","line":23,"endLine":85,"label":"Outbound Eligibility Rules","href":"https://github.com/bhanvadiyaneel31-netizen/Oxiro/blob/fb1404acf495c6b102d3e9716b0ffe7ecd948446/backend/src/services/outbound/outboundEligibility.service.ts#L23-L85"}],"rate_limiter":[{"path":"backend/src/services/limiter/outboundRateLimiter.service.ts","line":38,"endLine":95,"label":"Atomic Lua Script","href":"https://github.com/bhanvadiyaneel31-netizen/Oxiro/blob/fb1404acf495c6b102d3e9716b0ffe7ecd948446/backend/src/services/limiter/outboundRateLimiter.service.ts#L38-L95"}],"outbound_worker":[{"path":"backend/src/workers/outbound.worker.ts","line":35,"endLine":120,"label":"BullMQ Outbound Worker","href":"https://github.com/bhanvadiyaneel31-netizen/Oxiro/blob/fb1404acf495c6b102d3e9716b0ffe7ecd948446/backend/src/workers/outbound.worker.ts#L35-L120"}],"outbound_gateway":[{"path":"backend/src/services/outbound/whatsappOutbound.service.ts","line":25,"endLine":90,"label":"WhatsApp Outbound Gateway","href":"https://github.com/bhanvadiyaneel31-netizen/Oxiro/blob/fb1404acf495c6b102d3e9716b0ffe7ecd948446/backend/src/services/outbound/whatsappOutbound.service.ts#L25-L90"}],"inbound_processor":[{"path":"backend/src/services/webhook/whatsappWebhookProcessor.ts","line":32,"endLine":115,"label":"Webhook Inbound Processor","href":"https://github.com/bhanvadiyaneel31-netizen/Oxiro/blob/fb1404acf495c6b102d3e9716b0ffe7ecd948446/backend/src/services/webhook/whatsappWebhookProcessor.ts#L32-L115"}],"meta_api_adapter":[{"path":"backend/src/services/whatsapp/whatsappCloudApi.service.ts","line":42,"endLine":110,"label":"Meta Cloud API Client","href":"https://github.com/bhanvadiyaneel31-netizen/Oxiro/blob/fb1404acf495c6b102d3e9716b0ffe7ecd948446/backend/src/services/whatsapp/whatsappCloudApi.service.ts#L42-L110"}],"webhook_ingress":[{"path":"backend/src/controllers/whatsappWebhook.controller.ts","line":20,"endLine":70,"label":"Webhook Controller","href":"https://github.com/bhanvadiyaneel31-netizen/Oxiro/blob/fb1404acf495c6b102d3e9716b0ffe7ecd948446/backend/src/controllers/whatsappWebhook.controller.ts#L20-L70"}],"mongodb_cluster":[{"path":"backend/src/config/database.ts","line":33,"endLine":63,"label":"Mongoose Atlas Connection","href":"https://github.com/bhanvadiyaneel31-netizen/Oxiro/blob/fb1404acf495c6b102d3e9716b0ffe7ecd948446/backend/src/config/database.ts#L33-L63"}],"redis_store":[{"path":"backend/src/config/redis.ts","line":22,"endLine":95,"label":"ioredis Connection Manager","href":"https://github.com/bhanvadiyaneel31-netizen/Oxiro/blob/fb1404acf495c6b102d3e9716b0ffe7ecd948446/backend/src/config/redis.ts#L22-L95"}]}}</script>
+    <script id="archify-source-evidence-data" type="application/json">{"schemaVersion":1,"verified":true,"repository":{"url":"https://github.com/bhanvadiyaneel31-netizen/Oxiro","revision":"05ac4f8189ced1c7d779dc2d0f07a7bac5c6240c","shortRevision":"05ac4f8","label":"bhanvadiyaneel31-netizen/Oxiro","href":"https://github.com/bhanvadiyaneel31-netizen/Oxiro/tree/05ac4f8189ced1c7d779dc2d0f07a7bac5c6240c"},"referenceCount":7,"nodes":{"frontend_app":[{"path":"frontend/src/App.tsx","line":19,"endLine":75,"label":"React Single-Page Application","href":"https://github.com/bhanvadiyaneel31-netizen/Oxiro/blob/05ac4f8189ced1c7d779dc2d0f07a7bac5c6240c/frontend/src/App.tsx#L19-L75"}],"backend_api":[{"path":"backend/src/server.ts","line":40,"endLine":160,"label":"Express API Gateway \u0026 Security","href":"https://github.com/bhanvadiyaneel31-netizen/Oxiro/blob/05ac4f8189ced1c7d779dc2d0f07a7bac5c6240c/backend/src/server.ts#L40-L160"}],"business_modules":[{"path":"backend/src/services/campaign/campaign.service.ts","line":40,"endLine":95,"label":"Business Service \u0026 Domain Logic","href":"https://github.com/bhanvadiyaneel31-netizen/Oxiro/blob/05ac4f8189ced1c7d779dc2d0f07a7bac5c6240c/backend/src/services/campaign/campaign.service.ts#L40-L95"}],"redis_queue":[{"path":"backend/src/queues/outbound.queue.ts","line":44,"endLine":85,"label":"BullMQ Outbound Queue","href":"https://github.com/bhanvadiyaneel31-netizen/Oxiro/blob/05ac4f8189ced1c7d779dc2d0f07a7bac5c6240c/backend/src/queues/outbound.queue.ts#L44-L85"}],"sse_updates":[{"path":"backend/src/services/inbox/inboxEvents.service.ts","line":25,"endLine":70,"label":"SSE Dashboard Event Stream","href":"https://github.com/bhanvadiyaneel31-netizen/Oxiro/blob/05ac4f8189ced1c7d779dc2d0f07a7bac5c6240c/backend/src/services/inbox/inboxEvents.service.ts#L25-L70"}],"mongodb_store":[{"path":"backend/src/config/database.ts","line":33,"endLine":63,"label":"Mongoose Atlas Connection","href":"https://github.com/bhanvadiyaneel31-netizen/Oxiro/blob/05ac4f8189ced1c7d779dc2d0f07a7bac5c6240c/backend/src/config/database.ts#L33-L63"}],"webhook_processing":[{"path":"backend/src/services/webhook/whatsappWebhookProcessor.ts","line":32,"endLine":115,"label":"Webhook Inbound Processor","href":"https://github.com/bhanvadiyaneel31-netizen/Oxiro/blob/05ac4f8189ced1c7d779dc2d0f07a7bac5c6240c/backend/src/services/webhook/whatsappWebhookProcessor.ts#L32-L115"}]}}</script>
     <script id="archify-i18n-data" type="application/json">{"locale":"en","messages":{"viewer.kind.frontend":"Frontend","viewer.kind.backend":"Backend","viewer.kind.database":"Database","viewer.kind.cloud":"Cloud","viewer.kind.security":"Security","viewer.kind.messagebus":"Message bus","viewer.kind.external":"External","viewer.kind.neutral":"Neutral","viewer.kind.node":"Node","viewer.kind.start":"Start","viewer.kind.active":"Active","viewer.kind.waiting":"Waiting","viewer.kind.decision":"Decision","viewer.kind.success":"Success","viewer.kind.failure":"Failure","viewer.toolbar.actions":"Diagram actions","viewer.theme.toggle.title":"Toggle theme (T)","viewer.theme.toggle":"Toggle color theme","viewer.theme.dark":"Dark","viewer.theme.light":"Light","viewer.preset.choose.title":"Choose visual style (S cycles)","viewer.preset.choose":"Choose visual style","viewer.preset.style":"Style","viewer.preset.menu":"Visual style","viewer.preset.identity":"Visual identity","viewer.preset.cycles":"to cycle","viewer.preset.classic":"Classic","viewer.preset.classic.short":"Classic","viewer.preset.classic.hint":"Stable technical default","viewer.preset.flow":"Signal Flow","viewer.preset.flow.short":"Flow","viewer.preset.flow.hint":"Motion-forward presentation","viewer.preset.blueprint":"Blueprint","viewer.preset.blueprint.hint":"Engineering review","viewer.preset.editorial":"Editorial","viewer.preset.editorial.hint":"Publication and launch notes","viewer.preset.badge.signalFlow":"SIGNAL FLOW","viewer.preset.badge.blueprint":"BLUEPRINT / REV 01","viewer.preset.badge.editorial":"EDITORIAL / FIELD NOTE","viewer.preset.badge.editorialPlate":"ARCHIFY / PLATE 04","viewer.preset.current":"Visual style: {style}. Choose visual style","viewer.motion.live":"Live","viewer.motion.still":"Still","viewer.motion.pause":"Pause motion","viewer.motion.resume":"Resume motion","viewer.motion.reduced":"Motion paused by reduced-motion preference","viewer.motion.hidden":"Motion paused while this page is hidden","viewer.motion.yielding":"Pause motion; currently yielding to {owner}","viewer.motion.yielding.title":"Live preview enabled · yielding to {owner}","viewer.owner.route":"Route Probe","viewer.owner.lens":"Semantic Lens","viewer.owner.relationship":"Relationship Preview","viewer.owner.intent":"Intent Trace","viewer.owner.focus":"semantic focus","viewer.owner.legend":"legend preview","viewer.owner.reader":"reader interaction","viewer.present.enter":"Enter presentation stage","viewer.present.enter.title":"Presentation stage (F)","viewer.present.exit":"Exit presentation stage","viewer.present.exit.title":"Exit presentation stage (F or Escape)","viewer.present.present":"Present","viewer.present.exit.label":"Exit","viewer.export.button":"Export","viewer.export.button.title":"Export diagram (E)","viewer.export.diagram":"Export diagram","viewer.export.menu":"Export","viewer.export.subtitle":"Portable, clean outputs","viewer.export.share":"Share","viewer.export.shareCard":"Share Card","viewer.export.routeShareCard":"Route Share Card","viewer.export.reachShareCard":"Reach Share Card","viewer.export.copyDiagram":"Copy diagram","viewer.export.clipboardPng":"PNG to clipboard","viewer.export.raster":"Raster images","viewer.export.image":"Image","viewer.export.lossless":"Lossless image","viewer.export.compact":"Compact image","viewer.export.modern":"Modern image","viewer.export.vectorMotion":"Vector and motion","viewer.export.vectorMotion.heading":"Vector \u0026 motion","viewer.export.editable":"Editable vector","viewer.export.svg.auto":"SVG · Auto","viewer.export.svg.auto.hint":"Matches host theme","viewer.export.svg.light":"SVG · Light","viewer.export.svg.light.hint":"Always light","viewer.export.svg.dark":"SVG · Dark","viewer.export.svg.dark.hint":"Always dark","viewer.export.motion6s":"6s motion","viewer.export.unsupported":"Not supported by this browser","viewer.export.clipboardUnsupported":"Clipboard image write not supported by this browser","viewer.export.clipboardUnsupported.short":"Clipboard image write not supported in this browser.","viewer.export.motionUnavailable":"Motion capture unavailable in this browser","viewer.export.webmUnavailable":"WebM unavailable in this browser","viewer.export.failed":"Export failed: {message}","viewer.export.unknownVariant":"Unknown Share Card variant: {variant}","viewer.export.routeRequired":"Trace a route before exporting a Route Share Card","viewer.export.reachRequired":"Trace authored reach before exporting a Reach Share Card","viewer.export.unknown":"unknown","viewer.export.routeFailed":"Route Share Card export failed: {message}","viewer.export.reachFailed":"Reach Share Card export failed: {message}","viewer.export.copyFailed":"Copy failed: {message}","viewer.export.copiedPng":"Copied PNG to clipboard","viewer.export.downloadedRoute":"Downloaded Route Share Card","viewer.export.downloadedReach":"Downloaded Reach Share Card","viewer.export.downloadedWebm":"Downloaded WebM","viewer.export.recording":"Recording 6 seconds of motion…","viewer.export.card.routeSummary.one":"Path: {source} → {target} · {count} step","viewer.export.card.routeSummary.other":"Path: {source} → {target} · {count} steps","viewer.export.card.reachSummary":"Authored {direction} from {origin} · {nodes} · {links} · max {hops}","viewer.export.card.node.one":"{count} node","viewer.export.card.node.other":"{count} nodes","viewer.export.card.link.one":"{count} link","viewer.export.card.link.other":"{count} links","viewer.export.card.hop.one":"{count} hop","viewer.export.card.hop.other":"{count} hops","viewer.export.card.routeBadge":"ARCHIFY · ROUTE · {hops}","viewer.export.card.reachBadge":"ARCHIFY · {direction} REACH","viewer.export.direction.upstream":"Upstream","viewer.export.direction.downstream":"Downstream","viewer.export.error.canvasUnavailable":"Canvas unavailable for {label}","viewer.export.error.contextUnavailable":"2D canvas context unavailable for {label}","viewer.export.error.toBlobUnavailable":"canvas.toBlob unavailable for {label}","viewer.export.error.toBlobNull":"canvas.toBlob returned no data for {label}","viewer.export.error.variantsCombined":"Share Card variants cannot be combined","viewer.export.error.viewerState":"Share Card export could not remove temporary viewer state","viewer.export.error.routeState":"Route Card export could not preserve the resolved route safely","viewer.export.error.reachState":"Reach Card export could not preserve authored reach safely","viewer.export.error.webmRequirements":"WebM motion export requires a trace animation and browser MediaRecorder support","viewer.export.error.mediaRecorder":"MediaRecorder failed","viewer.export.error.emptyWebm":"MediaRecorder produced an empty WebM","viewer.export.error.webmBackground":"SVG background could not be loaded for WebM export","viewer.guide.title":"Explore this system","viewer.focus.selectedNodes":"{count} selected nodes","viewer.guide.eyebrow":"Diagram guide","viewer.guide.close":"Close diagram guide","viewer.guide.inspecting":"Inspecting compiled semantics","viewer.guide.actions":"Diagram exploration actions","viewer.guide.find":"Find any node","viewer.guide.find.hint":"Search labels, responsibilities, kinds, and stable IDs.","viewer.guide.route":"Trace a route","viewer.guide.route.aria":"Trace a directed route","viewer.guide.route.hint":"Ask how two semantic nodes connect in authored direction.","viewer.guide.map":"See the whole system","viewer.guide.map.hint":"Open Semantic Radar with a live viewport and stable nodes.","viewer.guide.lens":"Compare semantic kinds","viewer.guide.lens.hint":"Count roles, reveal their traffic, and compare direct authored links.","viewer.guide.present":"Enter Presentation Stage","viewer.guide.present.hint":"Give the live diagram the viewport without changing export.","viewer.guide.shortcuts":"Additional keyboard shortcuts","viewer.guide.shortcut.export":"Export","viewer.guide.shortcut.theme":"Theme","viewer.guide.shortcut.style":"Style","viewer.guide.shortcut.reset":"Reset","viewer.guide.shortcut.zoomIn":"Zoom in","viewer.guide.shortcut.zoomOut":"Zoom out","viewer.guide.shortcut.close":"Close","viewer.guide.facts":"{nodes} · {relationships}","viewer.guide.fact.node.one":"{count} semantic node","viewer.guide.fact.node.other":"{count} semantic nodes","viewer.guide.fact.relationship.one":"{count} relationship","viewer.guide.fact.relationship.other":"{count} relationships","viewer.guide.open":"Open diagram guide","viewer.finder.title":"Find a node","viewer.finder.close":"Close node finder","viewer.finder.placeholder":"Search labels or IDs","viewer.finder.search":"Search diagram nodes","viewer.finder.results":"Diagram nodes","viewer.finder.empty":"No matching nodes","viewer.finder.result.focus":"Focus {label}","viewer.finder.result.routeStart":"Choose {label} as route start","viewer.finder.result.routeTarget":"Choose {label} as route destination, {links}","viewer.finder.status.empty":"No matching nodes","viewer.finder.status.count.one":"{count} matching node","viewer.finder.status.count.other":"{count} matching nodes","viewer.finder.noun.nodes":"nodes","viewer.finder.link.one":"{count} link","viewer.finder.link.other":"{count} links","viewer.finder.result.focus.one":"Focus {label}, {count} related connection","viewer.finder.result.focus.other":"Focus {label}, {count} related connections","viewer.finder.status.filtered":"{visible} of {available} {noun}","viewer.finder.status.all":"{available} {noun}","viewer.passport.eyebrow":"Semantic passport","viewer.passport.metadata":"Node metadata","viewer.passport.evidence":"Verified source evidence","viewer.passport.verified":"Verified source","viewer.passport.verificationScope":"Verified against local Git at the pinned revision. Remote access has not been checked.","viewer.passport.reach":"Authored reach","viewer.passport.reach.trace":"Trace authored reachability","viewer.passport.upstream":"Upstream","viewer.passport.downstream":"Downstream","viewer.passport.upstream.trace":"Trace upstream authored reachability","viewer.passport.downstream.trace":"Trace downstream authored reachability","viewer.passport.close":"Close semantic passport","viewer.passport.move":"Move semantic passport. Drag, use arrow keys, or press Home to reset.","viewer.passport.copy":"Copy link","viewer.passport.copy.focus":"Copy link to focused node","viewer.passport.relations":"Relations","viewer.passport.relations.show":"Show connected relationships","viewer.passport.relations.hide":"Hide connected relationships","viewer.passport.relations.list":"Connected relationships","viewer.passport.copyRelation":"Copy relation","viewer.passport.copyNode":"Copy node","viewer.passport.copyPinned":"Copy link to pinned relationship","viewer.passport.copySource":"Copy link to source node","viewer.passport.copy.focused.success":"Focused node link copied","viewer.passport.copy.pinned.success":"Pinned relationship link copied","viewer.passport.copy.focused.failed":"Could not copy focused node link","viewer.passport.copy.pinned.failed":"Could not copy pinned relationship link","viewer.passport.relationship.none":"No connected relationships","viewer.passport.relationship.count.one":"{count} relation","viewer.passport.relationship.count.other":"{count} relations","viewer.passport.relationship.show.one":"Show {count} connected relationship","viewer.passport.relationship.show.other":"Show {count} connected relationships","viewer.passport.relationship.summary":"{out} outgoing · {in} incoming{loops}","viewer.passport.relationship.loops":" · {count} loop","viewer.passport.relationship.explorer":"Direct relationship explorer","viewer.passport.relationship.help":"Use arrow keys to explore relationships. Press Enter or Space to pin details; Escape clears.","viewer.passport.relationship.loopsBack":"loops back","viewer.passport.relationship.connectsTo":"connects to","viewer.passport.relationship.connectsFrom":"connects from","viewer.passport.relationship.pinned":"Pinned relationship · {from} → {to} · {label}","viewer.passport.relationship.inspect":"Inspect relationship {index} of {total}: {from} to {to}, {label}. Press Enter for details.","viewer.passport.relationship.group.out":"Outgoing","viewer.passport.relationship.group.in":"Incoming","viewer.passport.relationship.group.loop":"Self loops","viewer.passport.relationship.row":"{group}: {relationship}, {neighbor}","viewer.passport.relationship.direction.out":"OUT →","viewer.passport.relationship.direction.in":"← IN","viewer.passport.relationship.direction.loop":"LOOP","viewer.passport.sourceCount.one":"{count} verified source reference","viewer.passport.sourceCount.other":"{count} verified source references","viewer.passport.sourceMarker":"SRC","viewer.passport.beacon.one":"{count} verified source; focus this node to inspect","viewer.passport.beacon.other":"{count} verified sources; focus this node to inspect","viewer.passport.repository.open":"Open verified repository revision {revision}","viewer.passport.source.open":"Open verified source {path} at revision {revision}","viewer.passport.source.openLink":"Open ↗","viewer.passport.reach.upstream.one":"Trace {count} upstream authored node","viewer.passport.reach.upstream.other":"Trace {count} upstream authored nodes","viewer.passport.reach.downstream.one":"Trace {count} downstream authored node","viewer.passport.reach.downstream.other":"Trace {count} downstream authored nodes","viewer.passport.reach.noUpstream":"No upstream authored nodes","viewer.passport.reach.noDownstream":"No downstream authored nodes","viewer.passport.reach.status":"{direction} · {nodes} nodes · {links} links · max {hops} hops","viewer.route.eyebrow":"Path","viewer.route.start":"Click where the path starts","viewer.route.start.find":"Find start","viewer.route.start.find.aria":"Find a route start","viewer.route.copy":"Copy link","viewer.route.copy.aria":"Copy link to traced route","viewer.route.clear":"Clear","viewer.route.clear.aria":"Clear route probe","viewer.route.traced":"Path","viewer.route.pickTwo":"Click two nodes on the diagram","viewer.route.pickOne":"Click a node on the diagram","viewer.route.controls":"Route journey controls","viewer.route.previous":"Previous route position","viewer.route.play":"Play route journey","viewer.route.pause":"Pause route journey","viewer.route.replay":"Replay route journey","viewer.route.next":"Next route position","viewer.route.journey":"Journey","viewer.route.pause.label":"Pause","viewer.route.replay.label":"Replay","viewer.route.overview":"Overview","viewer.route.overview.aria":"Show complete route overview","viewer.route.instructions":"Click a start, then an end. Paths follow the arrows.","viewer.route.destination":"Where does the path from {label} end?","viewer.route.destination.find":"Find target","viewer.route.destination.find.aria":"Find a reachable route destination","viewer.route.differentDestination":"Choose a different destination","viewer.route.distinct":"Pick two different nodes.","viewer.route.unreachable":"Cannot reach {label} from here","viewer.route.unreachable.detail":"{target} cannot be reached from {source} along the arrows. Pick a highlighted node.","viewer.route.start.instructions":"Next, pick the end. Only nodes you can reach will light up.","viewer.route.copy.success":"Traced route link copied","viewer.route.copy.failed":"Could not copy traced route link","viewer.route.position":"Route position {index} of {total}: {label}","viewer.route.step":"Step {index} of {total} · {phase} · {label}","viewer.route.motionRequired":"Automatic journey requires Live motion","viewer.route.trigger.clear":"Clear traced route","viewer.route.overview.status":"{nodes} · {hops} · shortest path","viewer.route.overview.node.one":"{count} node","viewer.route.overview.node.other":"{count} nodes","viewer.route.overview.hop.one":"{count} step","viewer.route.overview.hop.other":"{count} steps","viewer.route.phase.playing":"Playing","viewer.route.phase.complete":"Complete","viewer.route.phase.inspecting":"Inspecting","viewer.route.destination.count.one":"{count} reachable node is highlighted. Click it.","viewer.route.destination.count.other":"{count} reachable nodes are highlighted. Click one.","viewer.route.noOutgoing":"No arrows lead out of this node. Clear it and pick another start.","viewer.route.result.title":"{source} to {target}","viewer.route.finder.source.title":"Choose route start","viewer.route.finder.source.placeholder":"Search route sources","viewer.route.finder.source.empty":"No matching route sources","viewer.route.finder.source.results":"Nodes that can start a route","viewer.route.finder.source.noun":"route sources","viewer.route.finder.source.badge":"start","viewer.route.finder.target.title":"Destination from {label}","viewer.route.finder.target.placeholder":"Search reachable destinations","viewer.route.finder.target.empty":"No matching reachable destinations","viewer.route.finder.target.results":"Reachable route destinations","viewer.route.finder.target.noun":"reachable destinations","viewer.route.hop.one":"{count} hop","viewer.route.hop.other":"{count} hops","viewer.lens.eyebrow":"Semantic lens","viewer.lens.title":"Compare system roles","viewer.lens.close":"Close semantic lens","viewer.lens.instruction":"Choose up to two semantic kinds. One reveals its real traffic; two compare only direct authored relationships.","viewer.lens.kinds":"Semantic kinds","viewer.lens.choose":"Choose a kind to inspect its nodes and touching relationships.","viewer.lens.copy":"Copy link to semantic lens","viewer.lens.clear":"Clear semantic lens","viewer.lens.open":"Open semantic lens","viewer.lens.openActive":"Open active semantic lens","viewer.lens.legend":"Semantic legend","viewer.lens.legend.inspect.one":"Inspect {label}, {count} node","viewer.lens.legend.inspect.other":"Inspect {label}, {count} nodes","viewer.lens.kind.count.one":"{label}, {count} node","viewer.lens.kind.count.other":"{label}, {count} nodes","viewer.lens.compare.one":"{first} → {second}: {forward} · {second} → {first}: {reverse} · {count} direct relationship","viewer.lens.compare.other":"{first} → {second}: {forward} · {second} → {first}: {reverse} · {count} direct relationships","viewer.lens.single":"{nodes} · {relationships} · connected peers remain visible","viewer.lens.node.one":"{count} {label} node","viewer.lens.node.other":"{count} {label} nodes","viewer.lens.relationship.one":"{count} touching relationship","viewer.lens.relationship.other":"{count} touching relationships","viewer.radar.title":"Semantic radar","viewer.radar.building":"Building overview","viewer.radar.openFull":"Open full semantic radar","viewer.radar.open":"Open radar","viewer.radar.close":"Close semantic radar","viewer.radar.surface":"Diagram overview. Click a node to focus it, or use arrow keys to pan.","viewer.radar.click":"Click node","viewer.radar.drag":"Drag to pan","viewer.radar.space":"Semantic radar needs more MAP space.","viewer.radar.nodes":"Semantic diagram radar nodes","viewer.radar.focus":"Focus {label} from Semantic Radar","viewer.radar.status":"{count} nodes · {viewport}","viewer.radar.fullMap":"{count} nodes · full map","viewer.radar.compacted":"Radar compacted to avoid covering the Semantic Passport or MAP controls.","viewer.radar.cancelWaiting":"Cancel semantic radar waiting for more MAP space","viewer.radar.needsSpace":"Semantic radar needs more visible MAP space","viewer.radar.viewport.full":"full map","viewer.radar.viewport.width":"{percent}% width","viewer.radar.viewport.scale":"{percent}% viewport","viewer.nav.controls":"Diagram view controls","viewer.nav.route":"Trace a directed route","viewer.nav.route.title":"Trace route (R)","viewer.nav.route.short":"PATH","viewer.nav.radar":"Open semantic radar","viewer.nav.radar.title":"Semantic radar (M)","viewer.nav.radar.short":"MAP","viewer.nav.lens":"Open semantic lens","viewer.nav.lens.title":"Semantic lens (L)","viewer.nav.lens.short":"LENS","viewer.nav.find":"Find a node","viewer.nav.find.title":"Find a node (/)","viewer.outline.title":"Node index","viewer.rail.show":"Notes \u0026 index","viewer.rail.controls":"Side panel","viewer.rail.collapse":"Collapse side panel","viewer.rail.bottom":"Move panel below the diagram","viewer.rail.right":"Move panel beside the diagram","viewer.nav.guide":"Open diagram guide","viewer.nav.guide.title":"Diagram guide (?)","viewer.nav.zoomOut":"Zoom out","viewer.nav.zoomOut.title":"Zoom out (-)","viewer.nav.reset":"Reset diagram view","viewer.nav.reset.title":"Reset view (0)","viewer.nav.read":"READ","viewer.nav.zoomIn":"Zoom in","viewer.nav.zoomIn.title":"Zoom in (+)","viewer.nav.camera":"{hint}. Reset diagram view","viewer.nav.camera.title":"{semantic}{hint} · reset view (0)","viewer.nav.camera.semantic":"Semantic camera active · ","viewer.nav.level.map":"MAP","viewer.nav.level.read":"READ","viewer.nav.level.full":"FULL","viewer.nav.level.auto":"AUTO","viewer.nav.detail.map":"Zoom in to reveal relationship labels and node context","viewer.nav.detail.read":"Zoom in again to reveal tags and annotations","viewer.nav.detail.full":"Full diagram detail","viewer.intent.summary":"{label}. {out} outgoing, {in} incoming{loops}. {total} connections. Press Enter for details.","viewer.intent.loops":", {count} self loop","viewer.common.copied":"Copied","viewer.common.copyFailed":"Copy failed","viewer.common.copyLink":"Copy link","viewer.common.clear":"Clear","viewer.common.close":"Close"}}</script>
     <!-- Main Diagram -->
     <div class="diagram-container" data-detail-level="read"
          data-preset-badge-editorial-plate="ARCHIFY / PLATE 04">
-      <svg viewBox="0 0 1515 598" role="img" lang="en" aria-labelledby="archify-diagram-title archify-diagram-description" data-preset="classic" data-quality-profile="showcase" data-reader-fit="intrinsic-height" data-reader-min-text="7.5" data-reader-primary-text="14">
-        <title id="archify-diagram-title">Oxiro WhatsApp SaaS — System Architecture</title>
+      <svg viewBox="0 0 1375 528" role="img" lang="en" aria-labelledby="archify-diagram-title archify-diagram-description" data-preset="classic" data-quality-profile="showcase" data-reader-fit="intrinsic-height" data-reader-min-text="7.5" data-reader-primary-text="14">
+        <title id="archify-diagram-title">Oxiro WhatsApp SaaS — System Architecture &amp; Workflow</title>
         <desc id="archify-diagram-description">An architecture diagram generated by Archify.</desc>
         <!-- Definitions -->
         <defs>
@@ -5013,388 +5013,260 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <rect width="100%" height="100%" fill="url(#grid)" />
 
         <!-- Boundaries (behind everything) -->
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="0" data-composition-frame-label="Oxiro Cloud Application Environment" x="228" y="36" width="1059" height="494" rx="12" class="c-region" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="0" data-composition-frame-label="Oxiro Cloud Platform" x="30" y="196" width="1025" height="264" rx="12" class="c-region" stroke-width="1"/>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="security-group" data-composition-frame-id="1" data-composition-frame-label="Service Mesh &amp; Worker Pool" x="236" y="55" width="1043" height="345" rx="8" class="c-security-group" stroke-width="1"/>
-
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="security-group" data-composition-frame-id="2" data-composition-frame-label="Persistence &amp; Cache Tier" x="446" y="425" width="393" height="105" rx="8" class="c-security-group" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="1" data-composition-frame-label="Meta WhatsApp Cloud" x="1155" y="276" width="180" height="104" rx="12" class="c-region" stroke-width="1"/>
 
         <!-- Connection paths (before components for correct z-order) -->
         <g data-graph-role="automatic-crossover" style="--step:0">
-          <path data-graph-role="automatic-crossover-underlay" d="M 190 230 L 250 230" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="client_apps" data-edge-to="api_gateway" data-edge-label="HTTPS REST" data-edge-key="0" data-edge-id="client-to-gateway" data-composition-points="190,230;250,230" data-composition-crossover="halo" data-composition-independent="true" d="M 190 230 L 250 230" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 122.5 140 L 122.5 220" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="user_member" data-edge-to="frontend_app" data-edge-label="uses dashboard" data-edge-key="0" data-edge-id="user-to-frontend" data-composition-points="122.5,140;122.5,220" data-composition-crossover="halo" data-composition-independent="true" d="M 122.5 140 L 122.5 220" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:1">
-          <path data-graph-role="automatic-crossover-underlay" d="M 320 200 L 320 178 Q 320 170 328 170 L 524.5 170 Q 532.5 170 532.5 162 L 532.5 140" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="api_gateway" data-edge-to="campaign_engine" data-edge-label="campaign API" data-edge-key="1" data-edge-id="gateway-to-campaign" data-composition-points="320,200;320,170;532.5,170;532.5,140" data-composition-crossover="halo" data-composition-independent="true" d="M 320 200 L 320 178 Q 320 170 328 170 L 524.5 170 Q 532.5 170 532.5 162 L 532.5 140" class="a-default" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 195 241.95 L 330 241.95" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="frontend_app" data-edge-to="backend_api" data-edge-label="HTTPS REST" data-edge-key="1" data-edge-id="frontend-to-backend" data-composition-points="195,241.95;330,241.95" data-composition-crossover="halo" data-composition-independent="true" d="M 195 241.95 L 330 241.95" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:2">
-          <path data-graph-role="automatic-crossover-underlay" d="M 390 230 L 460 230" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="api_gateway" data-edge-to="team_inbox" data-edge-label="inbox API" data-edge-key="2" data-edge-id="gateway-to-inbox" data-composition-points="390,230;460,230" data-composition-crossover="halo" data-composition-independent="true" d="M 390 230 L 460 230" class="a-default" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 475 250 L 610 250" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="backend_api" data-edge-to="business_modules" data-edge-label="routes &amp; auth" data-edge-key="2" data-edge-id="backend-to-modules" data-composition-points="475,250;610,250" data-composition-crossover="halo" data-composition-independent="true" d="M 475 250 L 610 250" class="a-default" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:3">
-          <path data-graph-role="automatic-crossover-underlay" d="M 390 244 L 417 244 Q 425 244 425 252 L 425 342 Q 425 350 433 350 L 460 350" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="api_gateway" data-edge-to="commerce_service" data-edge-label="orders API" data-edge-key="3" data-edge-id="gateway-to-orders" data-composition-points="390,244;425,244;425,350;460,350" data-composition-crossover="halo" data-composition-independent="true" d="M 390 244 L 417 244 Q 425 244 425 252 L 425 342 Q 425 350 433 350 L 460 350" class="a-default" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 755 250 L 890 250" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="business_modules" data-edge-to="redis_queue" data-edge-label="enqueues jobs" data-edge-key="3" data-edge-id="modules-to-redis" data-composition-points="755,250;890,250" data-composition-crossover="halo" data-composition-independent="true" d="M 755 250 L 890 250" class="a-default" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:4">
-          <path data-graph-role="automatic-crossover-underlay" d="M 605 110 L 680 110" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="campaign_engine" data-edge-to="outbound_queue" data-edge-label="enqueue bulk" data-edge-key="4" data-edge-id="campaign-to-queue" data-composition-points="605,110;680,110" data-composition-crossover="halo" data-composition-independent="true" d="M 605 110 L 680 110" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 682.5 280 L 682.5 380" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="business_modules" data-edge-to="mongodb_store" data-edge-label="authoritative data" data-edge-key="4" data-edge-id="modules-to-mongo" data-composition-points="682.5,280;682.5,380" data-composition-crossover="halo" data-composition-independent="true" d="M 682.5 280 L 682.5 380" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:5">
-          <path data-graph-role="automatic-crossover-underlay" d="M 825 110 L 900 110" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="outbound_queue" data-edge-to="outbound_worker" data-edge-label="BullMQ pop" data-edge-key="5" data-edge-id="queue-to-worker" data-composition-points="825,110;900,110" data-composition-crossover="halo" data-composition-independent="true" d="M 825 110 L 900 110" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 1035 250 L 1094.5 250 Q 1102.5 250 1102.5 258 L 1102.5 312.9 Q 1102.5 320.9 1110.5 320.9 L 1170 320.9" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="redis_queue" data-edge-to="whatsapp_meta_api" data-edge-label="outbound dispatch" data-edge-key="5" data-edge-id="redis-to-whatsapp" data-composition-points="1035,250;1102.5,250;1102.5,320.9;1170,320.9" data-composition-crossover="halo" data-composition-independent="true" d="M 1035 250 L 1094.5 250 Q 1102.5 250 1102.5 258 L 1102.5 312.9 Q 1102.5 320.9 1110.5 320.9 L 1170 320.9" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:6">
-          <path data-graph-role="automatic-crossover-underlay" d="M 972.5 140 L 972.5 200" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="outbound_worker" data-edge-to="outbound_gateway" data-edge-label="process job" data-edge-key="6" data-edge-id="worker-to-gateway" data-composition-points="972.5,140;972.5,200" data-composition-crossover="halo" data-composition-independent="true" d="M 972.5 140 L 972.5 200" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 1170 337 L 1110.5 337 Q 1102.5 337 1102.5 345 L 1102.5 402 Q 1102.5 410 1094.5 410 L 1035 410" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="whatsapp_meta_api" data-edge-to="webhook_processing" data-edge-label="delivery &amp; inbound" data-edge-key="6" data-edge-id="whatsapp-to-webhook" data-composition-points="1170,337;1102.5,337;1102.5,410;1035,410" data-composition-crossover="halo" data-composition-independent="true" d="M 1170 337 L 1110.5 337 Q 1102.5 337 1102.5 345 L 1102.5 402 Q 1102.5 410 1094.5 410 L 1035 410" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:7">
-          <path data-graph-role="automatic-crossover-underlay" d="M 900 223 L 825 223" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="outbound_gateway" data-edge-to="compliance_guard" data-edge-label="policy check" data-edge-key="7" data-edge-id="outbound-to-compliance" data-composition-points="900,223;825,223" data-composition-crossover="halo" data-composition-independent="true" d="M 900 223 L 825 223" class="a-security" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 890 410 L 755 410" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="webhook_processing" data-edge-to="mongodb_store" data-edge-label="persists status" data-edge-key="7" data-edge-id="webhook-to-mongo" data-composition-points="890,410;755,410" data-composition-crossover="halo" data-composition-independent="true" d="M 890 410 L 755 410" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:8">
-          <path data-graph-role="automatic-crossover-underlay" d="M 900 237 L 870.5 237 Q 862.5 237 862.5 245 L 862.5 342 Q 862.5 350 854.5 350 L 825 350" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="outbound_gateway" data-edge-to="rate_limiter" data-edge-label="check limits" data-edge-key="8" data-edge-id="outbound-to-limiter" data-composition-points="900,237;862.5,237;862.5,350;825,350" data-composition-crossover="halo" data-composition-independent="true" d="M 900 237 L 870.5 237 Q 862.5 237 862.5 245 L 862.5 342 Q 862.5 350 854.5 350 L 825 350" class="a-security" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 610 410 L 475 410" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="mongodb_store" data-edge-to="sse_updates" data-edge-label="change event" data-edge-key="8" data-edge-id="mongo-to-sse" data-composition-points="610,410;475,410" data-composition-crossover="halo" data-composition-independent="true" d="M 610 410 L 475 410" class="a-default" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:9">
-          <path data-graph-role="automatic-crossover-underlay" d="M 1045 230 L 1120 230" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="outbound_gateway" data-edge-to="meta_api_adapter" data-edge-label="send message" data-edge-key="9" data-edge-id="outbound-to-adapter" data-composition-points="1045,230;1120,230" data-composition-crossover="halo" data-composition-independent="true" d="M 1045 230 L 1120 230" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
-        </g>
-        <g data-graph-role="automatic-crossover" style="--step:10">
-          <path data-graph-role="automatic-crossover-underlay" d="M 1265 230 L 1289.5 230 Q 1297.5 230 1297.5 238 L 1297.5 272.9 Q 1297.5 280.9 1305.5 280.9 L 1330 280.9" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="meta_api_adapter" data-edge-to="meta_platform" data-edge-label="POST /messages" data-edge-key="10" data-edge-id="adapter-to-meta" data-composition-points="1265,230;1297.5,230;1297.5,280.9;1330,280.9" data-composition-crossover="halo" data-composition-independent="true" d="M 1265 230 L 1289.5 230 Q 1297.5 230 1297.5 238 L 1297.5 272.9 Q 1297.5 280.9 1305.5 280.9 L 1330 280.9" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
-        </g>
-        <g data-graph-role="automatic-crossover" style="--step:11">
-          <path data-graph-role="automatic-crossover-underlay" d="M 1330 297 L 1305.5 297 Q 1297.5 297 1297.5 305 L 1297.5 342 Q 1297.5 350 1289.5 350 L 1265 350" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="meta_platform" data-edge-to="webhook_ingress" data-edge-label="POST /webhooks" data-edge-key="11" data-edge-id="meta-to-webhook" data-composition-points="1330,297;1297.5,297;1297.5,350;1265,350" data-composition-crossover="halo" data-composition-independent="true" d="M 1330 297 L 1305.5 297 Q 1297.5 297 1297.5 305 L 1297.5 342 Q 1297.5 350 1289.5 350 L 1265 350" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
-        </g>
-        <g data-graph-role="automatic-crossover" style="--step:12">
-          <path data-graph-role="automatic-crossover-underlay" d="M 1120 350 L 1045 350" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="webhook_ingress" data-edge-to="inbound_processor" data-edge-label="parse payload" data-edge-key="12" data-edge-id="webhook-to-processor" data-composition-points="1120,350;1045,350" data-composition-crossover="halo" data-composition-independent="true" d="M 1120 350 L 1045 350" class="a-default" stroke-width="1.5" marker-end="url(#arrowhead)"/>
-        </g>
-        <g data-graph-role="automatic-crossover" style="--step:13">
-          <path data-graph-role="automatic-crossover-underlay" d="M 752.5 380 L 752.5 450" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="rate_limiter" data-edge-to="redis_store" data-edge-label="atomic Lua" data-edge-key="13" data-edge-id="limiter-to-redis" data-composition-points="752.5,380;752.5,450" data-composition-crossover="halo" data-composition-independent="true" d="M 752.5 380 L 752.5 450" class="a-dashed" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
-        </g>
-        <g data-graph-role="automatic-crossover" style="--step:14">
-          <path data-graph-role="automatic-crossover-underlay" d="M 532.5 380 L 532.5 450" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="commerce_service" data-edge-to="mongodb_cluster" data-edge-label="order collection" data-edge-key="14" data-edge-id="orders-to-mongo" data-composition-points="532.5,380;532.5,450" data-composition-crossover="halo" data-composition-independent="true" d="M 532.5 380 L 532.5 450" class="a-dashed" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 330 410 L 270.5 410 Q 262.5 410 262.5 402 L 262.5 265 Q 262.5 257 254.5 257 L 195 257" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="sse_updates" data-edge-to="frontend_app" data-edge-label="live SSE refresh" data-edge-key="9" data-edge-id="sse-to-frontend" data-composition-points="330,410;262.5,410;262.5,257;195,257" data-composition-crossover="halo" data-composition-independent="true" d="M 330 410 L 270.5 410 Q 262.5 410 262.5 402 L 262.5 265 Q 262.5 257 254.5 257 L 195 257" class="a-dashed" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
         </g>
 
         <!-- Components -->
-        <g id="node-client_apps" data-node-id="client_apps" data-node-label="Client Applications" tabindex="0" role="button" aria-label="Focus Client Applications, Admin CRM / Agents / REST, Architecture component" aria-pressed="false" data-node-kind="external" data-node-sublabel="Admin CRM / Agents / REST" data-node-context="Architecture component">
-          <title>Client Applications · Admin CRM / Agents / REST · Architecture component</title>
-          <rect x="50" y="200" width="140" height="60" rx="6" class="c-mask"/>
-          <rect x="50" y="200" width="140" height="60" rx="6" class="c-external" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="person" class="semantic-sigil s-external" transform="translate(56 206) scale(0.6875)">
+        <g id="node-user_member" data-node-id="user_member" data-node-label="User / Team Member" tabindex="0" role="button" aria-label="Focus User / Team Member, Uses Oxiro dashboard, Architecture component" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="Uses Oxiro dashboard" data-node-tag="Operator" data-node-context="Architecture component">
+          <title>User / Team Member · Uses Oxiro dashboard · Architecture component · Operator</title>
+          <rect x="50" y="80" width="145" height="60" rx="6" class="c-mask"/>
+          <rect x="50" y="80" width="145" height="60" rx="6" class="c-frontend" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="person" class="semantic-sigil s-frontend" transform="translate(56 86) scale(0.6875)">
             <circle cx="8" cy="4.5" r="2.5"/><path d="M3 14v-2a5 5 0 0 1 10 0v2"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="120" y="228" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Client Applications</text>
-        <text data-detail="context" x="120" y="244" class="t-muted" font-size="8.8" text-anchor="middle">Admin CRM / Agents / REST</text>
+          <text data-node-label="" data-detail-anchor="" x="122.5" y="108" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">User / Team Member</text>
+        <text data-detail="context" x="122.5" y="124" class="t-muted" font-size="9" text-anchor="middle">Uses Oxiro dashboard</text>
+        <text data-detail="fine" x="122.5" y="132" class="t-frontend" font-size="7" text-anchor="middle">Operator</text>
         </g>
 
-        <g id="node-api_gateway" data-node-id="api_gateway" data-node-label="Express API Gateway" tabindex="0" role="button" aria-label="Focus Express API Gateway, Port 5001 • Helmet • CORS, Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Port 5001 • Helmet • CORS" data-node-tag="HTTP Server" data-node-context="Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool">
-          <title>Express API Gateway · Port 5001 • Helmet • CORS · Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool · HTTP Server</title>
-          <rect x="250" y="200" width="140" height="60" rx="6" class="c-mask"/>
-          <rect x="250" y="200" width="140" height="60" rx="6" class="c-backend" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(256 206) scale(0.6875)">
+        <g id="node-frontend_app" data-node-id="frontend_app" data-node-label="Frontend" tabindex="0" role="button" aria-label="Focus Frontend, React application &amp; UI, Oxiro Cloud Platform" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="React application &amp; UI" data-node-tag="Client SPA" data-node-context="Oxiro Cloud Platform">
+          <title>Frontend · React application &amp; UI · Oxiro Cloud Platform · Client SPA</title>
+          <rect x="50" y="220" width="145" height="60" rx="6" class="c-mask"/>
+          <rect x="50" y="220" width="145" height="60" rx="6" class="c-frontend" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(56 226) scale(0.6875)">
+            <rect x="2" y="3" width="12" height="10" rx="2"/>
+            <path d="M2 6.5h12"/>
+            <circle cx="4.1" cy="4.8" r=".7" class="sigil-fill"/>
+            <circle cx="6.3" cy="4.8" r=".7" class="sigil-fill"/>
+          </g>
+          <text data-node-label="" data-detail-anchor="" x="122.5" y="248" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Frontend</text>
+        <text data-detail="context" x="122.5" y="264" class="t-muted" font-size="9" text-anchor="middle">React application &amp; UI</text>
+        <text data-detail="fine" x="122.5" y="272" class="t-frontend" font-size="7" text-anchor="middle">Client SPA</text>
+        </g>
+
+        <g id="node-backend_api" data-node-id="backend_api" data-node-label="Backend API" tabindex="0" role="button" aria-label="Focus Backend API, Auth • RBAC • Isolation, Oxiro Cloud Platform" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Auth • RBAC • Isolation" data-node-tag="Modular Monolith" data-node-context="Oxiro Cloud Platform">
+          <title>Backend API · Auth • RBAC • Isolation · Oxiro Cloud Platform · Modular Monolith</title>
+          <rect x="330" y="220" width="145" height="60" rx="6" class="c-mask"/>
+          <rect x="330" y="220" width="145" height="60" rx="6" class="c-backend" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(336 226) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="320" y="228" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Express API Gateway</text>
-        <text data-detail="context" x="320" y="244" class="t-muted" font-size="8.8" text-anchor="middle">Port 5001 • Helmet • CORS</text>
-        <text data-detail="fine" x="320" y="252" class="t-backend" font-size="7" text-anchor="middle">HTTP Server</text>
+          <text data-node-label="" data-detail-anchor="" x="402.5" y="248" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Backend API</text>
+        <text data-detail="context" x="402.5" y="264" class="t-muted" font-size="9" text-anchor="middle">Auth • RBAC • Isolation</text>
+        <text data-detail="fine" x="402.5" y="272" class="t-backend" font-size="7" text-anchor="middle">Modular Monolith</text>
         </g>
 
-        <g id="node-campaign_engine" data-node-id="campaign_engine" data-node-label="Campaign Engine" tabindex="0" role="button" aria-label="Focus Campaign Engine, Audience &amp; Lifecycle, Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Audience &amp; Lifecycle" data-node-tag="Bulk Messaging" data-node-context="Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool">
-          <title>Campaign Engine · Audience &amp; Lifecycle · Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool · Bulk Messaging</title>
-          <rect x="460" y="80" width="145" height="60" rx="6" class="c-mask"/>
-          <rect x="460" y="80" width="145" height="60" rx="6" class="c-backend" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="briefcase" class="semantic-sigil s-backend" transform="translate(466 86) scale(0.6875)">
+        <g id="node-business_modules" data-node-id="business_modules" data-node-label="Business Modules" tabindex="0" role="button" aria-label="Focus Business Modules, Inbox • Rules • Campaigns, Oxiro Cloud Platform" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Inbox • Rules • Campaigns" data-node-tag="Domain Logic" data-node-context="Oxiro Cloud Platform">
+          <title>Business Modules · Inbox • Rules • Campaigns · Oxiro Cloud Platform · Domain Logic</title>
+          <rect x="610" y="220" width="145" height="60" rx="6" class="c-mask"/>
+          <rect x="610" y="220" width="145" height="60" rx="6" class="c-backend" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="briefcase" class="semantic-sigil s-backend" transform="translate(616 226) scale(0.6875)">
             <rect x="2" y="5" width="12" height="9" rx="2"/><path d="M5 5V2h6v3M2 9h12M7 9v2h2V9"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="532.5" y="108" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Campaign Engine</text>
-        <text data-detail="context" x="532.5" y="124" class="t-muted" font-size="9" text-anchor="middle">Audience &amp; Lifecycle</text>
-        <text data-detail="fine" x="532.5" y="132" class="t-backend" font-size="7" text-anchor="middle">Bulk Messaging</text>
+          <text data-node-label="" data-detail-anchor="" x="682.5" y="248" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Business Modules</text>
+        <text data-detail="context" x="682.5" y="264" class="t-muted" font-size="9" text-anchor="middle">Inbox • Rules • Campaigns</text>
+        <text data-detail="fine" x="682.5" y="272" class="t-backend" font-size="7" text-anchor="middle">Domain Logic</text>
         </g>
 
-        <g id="node-team_inbox" data-node-id="team_inbox" data-node-label="Team Inbox Service" tabindex="0" role="button" aria-label="Focus Team Inbox Service, Handoff &amp; SSE Stream, Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Handoff &amp; SSE Stream" data-node-tag="Collaboration" data-node-context="Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool">
-          <title>Team Inbox Service · Handoff &amp; SSE Stream · Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool · Collaboration</title>
-          <rect x="460" y="200" width="145" height="60" rx="6" class="c-mask"/>
-          <rect x="460" y="200" width="145" height="60" rx="6" class="c-backend" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="person" class="semantic-sigil s-backend" transform="translate(466 206) scale(0.6875)">
-            <circle cx="8" cy="4.5" r="2.5"/><path d="M3 14v-2a5 5 0 0 1 10 0v2"/>
-          </g>
-          <text data-node-label="" data-detail-anchor="" x="532.5" y="228" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Team Inbox Service</text>
-        <text data-detail="context" x="532.5" y="244" class="t-muted" font-size="9" text-anchor="middle">Handoff &amp; SSE Stream</text>
-        <text data-detail="fine" x="532.5" y="252" class="t-backend" font-size="7" text-anchor="middle">Collaboration</text>
-        </g>
-
-        <g id="node-commerce_service" data-node-id="commerce_service" data-node-label="Orders &amp; Revenue" tabindex="0" role="button" aria-label="Focus Orders &amp; Revenue, State Machine &amp; Minor Units, Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool" aria-pressed="false" data-node-kind="backend" data-node-sublabel="State Machine &amp; Minor Units" data-node-tag="Commerce" data-node-context="Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool">
-          <title>Orders &amp; Revenue · State Machine &amp; Minor Units · Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool · Commerce</title>
-          <rect x="460" y="320" width="145" height="60" rx="6" class="c-mask"/>
-          <rect x="460" y="320" width="145" height="60" rx="6" class="c-backend" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="clock" class="semantic-sigil s-backend" transform="translate(466 326) scale(0.6875)">
-            <circle cx="8" cy="8" r="6"/><path d="M8 4v4l3 2"/>
-          </g>
-          <text data-node-label="" data-detail-anchor="" x="532.5" y="348" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Orders &amp; Revenue</text>
-        <text data-detail="context" x="532.5" y="364" class="t-muted" font-size="8.4" text-anchor="middle">State Machine &amp; Minor Units</text>
-        <text data-detail="fine" x="532.5" y="372" class="t-backend" font-size="7" text-anchor="middle">Commerce</text>
-        </g>
-
-        <g id="node-outbound_queue" data-node-id="outbound_queue" data-node-label="Outbound Queue" tabindex="0" role="button" aria-label="Focus Outbound Queue, BullMQ: oxiro-outbound, Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="BullMQ: oxiro-outbound" data-node-tag="Job Buffer" data-node-context="Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool">
-          <title>Outbound Queue · BullMQ: oxiro-outbound · Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool · Job Buffer</title>
-          <rect x="680" y="80" width="145" height="60" rx="6" class="c-mask"/>
-          <rect x="680" y="80" width="145" height="60" rx="6" class="c-messagebus" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="messagebus" class="semantic-sigil s-messagebus" transform="translate(686 86) scale(0.6875)">
+        <g id="node-redis_queue" data-node-id="redis_queue" data-node-label="Redis + BullMQ" tabindex="0" role="button" aria-label="Focus Redis + BullMQ, Queues &amp; Cooldowns, Oxiro Cloud Platform, Redis" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="Queues &amp; Cooldowns" data-node-tag="Transient Queue" data-node-context="Oxiro Cloud Platform" data-node-brand="Redis" data-node-brand-id="redis" data-node-brand-status="preset" data-node-brand-source="https://redis.io/brand-guidelines">
+          <title>Redis + BullMQ · Queues &amp; Cooldowns · Oxiro Cloud Platform · Transient Queue · Redis</title>
+          <rect x="890" y="220" width="145" height="60" rx="6" class="c-mask"/>
+          <rect x="890" y="220" width="145" height="60" rx="6" class="c-messagebus" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="messagebus" class="semantic-sigil s-messagebus" transform="translate(896 226) scale(0.6875)">
             <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/>
             <circle cx="5" cy="4.5" r="1" class="sigil-fill"/>
             <circle cx="10.5" cy="8" r="1" class="sigil-fill"/>
             <circle cx="7" cy="11.5" r="1" class="sigil-fill"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="752.5" y="108" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Outbound Queue</text>
-        <text data-detail="context" x="752.5" y="124" class="t-muted" font-size="9" text-anchor="middle">BullMQ: oxiro-outbound</text>
-        <text data-detail="fine" x="752.5" y="132" class="t-messagebus" font-size="7" text-anchor="middle">Job Buffer</text>
-        </g>
-
-        <g id="node-compliance_guard" data-node-id="compliance_guard" data-node-label="Compliance Guard" tabindex="0" role="button" aria-label="Focus Compliance Guard, Opt-Out • Consent • 24h, Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool" aria-pressed="false" data-node-kind="security" data-node-sublabel="Opt-Out • Consent • 24h" data-node-tag="Policy Rules" data-node-context="Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool">
-          <title>Compliance Guard · Opt-Out • Consent • 24h · Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool · Policy Rules</title>
-          <rect x="680" y="200" width="145" height="60" rx="6" class="c-mask"/>
-          <rect x="680" y="200" width="145" height="60" rx="6" class="c-security" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(686 206) scale(0.6875)">
-            <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
-            <path d="m5.8 8 1.5 1.5 3-3"/>
-          </g>
-          <text data-node-label="" data-detail-anchor="" x="752.5" y="228" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Compliance Guard</text>
-        <text data-detail="context" x="752.5" y="244" class="t-muted" font-size="9" text-anchor="middle">Opt-Out • Consent • 24h</text>
-        <text data-detail="fine" x="752.5" y="252" class="t-security" font-size="7" text-anchor="middle">Policy Rules</text>
-        </g>
-
-        <g id="node-rate_limiter" data-node-id="rate_limiter" data-node-label="Outbound Rate Limiter" tabindex="0" role="button" aria-label="Focus Outbound Rate Limiter, Atomic Redis Lua Script, Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool" aria-pressed="false" data-node-kind="security" data-node-sublabel="Atomic Redis Lua Script" data-node-tag="Tier Limiter" data-node-context="Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool">
-          <title>Outbound Rate Limiter · Atomic Redis Lua Script · Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool · Tier Limiter</title>
-          <rect x="680" y="320" width="145" height="60" rx="6" class="c-mask"/>
-          <rect x="680" y="320" width="145" height="60" rx="6" class="c-security" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(686 326) scale(0.6875)">
-            <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
-            <path d="m5.8 8 1.5 1.5 3-3"/>
-          </g>
-          <text data-node-label="" data-detail-anchor="" x="752.5" y="348" class="t-primary" font-size="10.8" font-weight="600" text-anchor="middle">Outbound Rate Limiter</text>
-        <text data-detail="context" x="752.5" y="364" class="t-muted" font-size="9" text-anchor="middle">Atomic Redis Lua Script</text>
-        <text data-detail="fine" x="752.5" y="372" class="t-security" font-size="7" text-anchor="middle">Tier Limiter</text>
-        </g>
-
-        <g id="node-outbound_worker" data-node-id="outbound_worker" data-node-label="Outbound Worker" tabindex="0" role="button" aria-label="Focus Outbound Worker, State Check &amp; Throttling, Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool" aria-pressed="false" data-node-kind="backend" data-node-sublabel="State Check &amp; Throttling" data-node-tag="Worker Pool" data-node-context="Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool">
-          <title>Outbound Worker · State Check &amp; Throttling · Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool · Worker Pool</title>
-          <rect x="900" y="80" width="145" height="60" rx="6" class="c-mask"/>
-          <rect x="900" y="80" width="145" height="60" rx="6" class="c-backend" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(906 86) scale(0.6875)">
-            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
-          </g>
-          <text data-node-label="" data-detail-anchor="" x="972.5" y="108" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Outbound Worker</text>
-        <text data-detail="context" x="972.5" y="124" class="t-muted" font-size="9" text-anchor="middle">State Check &amp; Throttling</text>
-        <text data-detail="fine" x="972.5" y="132" class="t-backend" font-size="7" text-anchor="middle">Worker Pool</text>
-        </g>
-
-        <g id="node-outbound_gateway" data-node-id="outbound_gateway" data-node-label="Outbound Gateway" tabindex="0" role="button" aria-label="Focus Outbound Gateway, Eligibility &amp; Dispatch Hub, Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Eligibility &amp; Dispatch Hub" data-node-tag="Core Dispatcher" data-node-context="Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool">
-          <title>Outbound Gateway · Eligibility &amp; Dispatch Hub · Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool · Core Dispatcher</title>
-          <rect x="900" y="200" width="145" height="60" rx="6" class="c-mask"/>
-          <rect x="900" y="200" width="145" height="60" rx="6" class="c-backend" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(906 206) scale(0.6875)">
-            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
-          </g>
-          <text data-node-label="" data-detail-anchor="" x="972.5" y="228" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Outbound Gateway</text>
-        <text data-detail="context" x="972.5" y="244" class="t-muted" font-size="8.7" text-anchor="middle">Eligibility &amp; Dispatch Hub</text>
-        <text data-detail="fine" x="972.5" y="252" class="t-backend" font-size="7" text-anchor="middle">Core Dispatcher</text>
-        </g>
-
-        <g id="node-inbound_processor" data-node-id="inbound_processor" data-node-label="Inbound Processor" tabindex="0" role="button" aria-label="Focus Inbound Processor, Tenant &amp; Message Parse, Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Tenant &amp; Message Parse" data-node-tag="Idempotent Sync" data-node-context="Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool">
-          <title>Inbound Processor · Tenant &amp; Message Parse · Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool · Idempotent Sync</title>
-          <rect x="900" y="320" width="145" height="60" rx="6" class="c-mask"/>
-          <rect x="900" y="320" width="145" height="60" rx="6" class="c-backend" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(906 326) scale(0.6875)">
-            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
-          </g>
-          <text data-node-label="" data-detail-anchor="" x="972.5" y="348" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Inbound Processor</text>
-        <text data-detail="context" x="972.5" y="364" class="t-muted" font-size="9" text-anchor="middle">Tenant &amp; Message Parse</text>
-        <text data-detail="fine" x="972.5" y="372" class="t-backend" font-size="7" text-anchor="middle">Idempotent Sync</text>
-        </g>
-
-        <g id="node-meta_api_adapter" data-node-id="meta_api_adapter" data-node-label="Cloud API Client" tabindex="0" role="button" aria-label="Focus Cloud API Client, Graph API v22.0 HTTP, Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Graph API v22.0 HTTP" data-node-tag="Meta Adapter" data-node-context="Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool">
-          <title>Cloud API Client · Graph API v22.0 HTTP · Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool · Meta Adapter</title>
-          <rect x="1120" y="200" width="145" height="60" rx="6" class="c-mask"/>
-          <rect x="1120" y="200" width="145" height="60" rx="6" class="c-backend" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-backend" transform="translate(1126 206) scale(0.6875)">
-            <path d="M4.3 12.5h7.3a2.4 2.4 0 0 0 .2-4.8 4 4 0 0 0-7.5-1.3A3.1 3.1 0 0 0 4.3 12.5Z"/>
-          </g>
-          <text data-node-label="" data-detail-anchor="" x="1192.5" y="228" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Cloud API Client</text>
-        <text data-detail="context" x="1192.5" y="244" class="t-muted" font-size="9" text-anchor="middle">Graph API v22.0 HTTP</text>
-        <text data-detail="fine" x="1192.5" y="252" class="t-backend" font-size="7" text-anchor="middle">Meta Adapter</text>
-        </g>
-
-        <g id="node-webhook_ingress" data-node-id="webhook_ingress" data-node-label="Webhook Ingress" tabindex="0" role="button" aria-label="Focus Webhook Ingress, Verify Token &amp; Route, Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Verify Token &amp; Route" data-node-tag="Webhook Endpoint" data-node-context="Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool">
-          <title>Webhook Ingress · Verify Token &amp; Route · Oxiro Cloud Application Environment › Service Mesh &amp; Worker Pool · Webhook Endpoint</title>
-          <rect x="1120" y="320" width="145" height="60" rx="6" class="c-mask"/>
-          <rect x="1120" y="320" width="145" height="60" rx="6" class="c-backend" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(1126 326) scale(0.6875)">
-            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
-          </g>
-          <text data-node-label="" data-detail-anchor="" x="1192.5" y="348" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Webhook Ingress</text>
-        <text data-detail="context" x="1192.5" y="364" class="t-muted" font-size="9" text-anchor="middle">Verify Token &amp; Route</text>
-        <text data-detail="fine" x="1192.5" y="372" class="t-backend" font-size="7" text-anchor="middle">Webhook Endpoint</text>
-        </g>
-
-        <g id="node-meta_platform" data-node-id="meta_platform" data-node-label="Meta WhatsApp Cloud" tabindex="0" role="button" aria-label="Focus Meta WhatsApp Cloud, Graph API &amp; Webhook Dispatch, Architecture component, WhatsApp" aria-pressed="false" data-node-kind="external" data-node-sublabel="Graph API &amp; Webhook Dispatch" data-node-context="Architecture component" data-node-brand="WhatsApp" data-node-brand-id="whatsapp" data-node-brand-status="preset" data-node-brand-source="https://about.meta.com/brand/resources/whatsapp/whatsapp-brand">
-          <title>Meta WhatsApp Cloud · Graph API &amp; Webhook Dispatch · Architecture component · WhatsApp</title>
-          <rect x="1330" y="260" width="145" height="60" rx="6" class="c-mask"/>
-          <rect x="1330" y="260" width="145" height="60" rx="6" class="c-external" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="external" class="semantic-sigil s-external" transform="translate(1336 266) scale(0.6875)">
-            <rect x="2.5" y="5" width="8.5" height="8" rx="1.5"/>
-            <path d="M8 2.5h5.5V8M13.5 2.5 7.5 8.5"/>
-          </g>
-          <g aria-hidden="true" data-brand-mark="whatsapp" data-brand-title="WhatsApp" data-brand-status="preset" data-brand-source="https://about.meta.com/brand/resources/whatsapp/whatsapp-brand" class="brand-mark" transform="translate(1453 266)">
-            <rect width="16" height="16" rx="4" class="brand-mark-badge"/>
-            <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z" transform="translate(3 3) scale(0.4166666666666667)" fill="#25D366"/>
-            <rect width="16" height="16" rx="4" class="brand-mark-frame"/>
-          </g>
-          <text data-node-label="" data-detail-anchor="" x="1402.5" y="288" class="t-primary" font-size="8" font-weight="600" text-anchor="middle">Meta WhatsApp Cloud</text>
-        <text data-detail="context" x="1402.5" y="304" class="t-muted" font-size="8.1" text-anchor="middle">Graph API &amp; Webhook Dispatch</text>
-        </g>
-
-        <g id="node-mongodb_cluster" data-node-id="mongodb_cluster" data-node-label="MongoDB Database" tabindex="0" role="button" aria-label="Focus MongoDB Database, 16 Multi-Tenant Collections, Oxiro Cloud Application Environment › Persistence &amp; Cache Tier, MongoDB" aria-pressed="false" data-node-kind="database" data-node-sublabel="16 Multi-Tenant Collections" data-node-tag="Primary Datastore" data-node-context="Oxiro Cloud Application Environment › Persistence &amp; Cache Tier" data-node-brand="MongoDB" data-node-brand-id="mongodb" data-node-brand-status="preset" data-node-brand-source="https://www.mongodb.com/pressroom">
-          <title>MongoDB Database · 16 Multi-Tenant Collections · Oxiro Cloud Application Environment › Persistence &amp; Cache Tier · Primary Datastore · MongoDB</title>
-          <rect x="460" y="450" width="155" height="60" rx="6" class="c-mask"/>
-          <rect x="460" y="450" width="155" height="60" rx="6" class="c-database" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(466 456) scale(0.6875)">
-            <ellipse cx="8" cy="4" rx="5" ry="2"/>
-            <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
-          </g>
-          <g aria-hidden="true" data-brand-mark="mongodb" data-brand-title="MongoDB" data-brand-status="preset" data-brand-source="https://www.mongodb.com/pressroom" class="brand-mark" transform="translate(593 456)">
-            <rect width="16" height="16" rx="4" class="brand-mark-badge"/>
-            <path d="M17.193 9.555c-1.264-5.58-4.252-7.414-4.573-8.115-.28-.394-.53-.954-.735-1.44-.036.495-.055.685-.523 1.184-.723.566-4.438 3.682-4.74 10.02-.282 5.912 4.27 9.435 4.888 9.884l.07.05A73.49 73.49 0 0111.91 24h.481c.114-1.032.284-2.056.51-3.07.417-.296.604-.463.85-.693a11.342 11.342 0 003.639-8.464c.01-.814-.103-1.662-.197-2.218zm-5.336 8.195s0-8.291.275-8.29c.213 0 .49 10.695.49 10.695-.381-.045-.765-1.76-.765-2.405z" transform="translate(3 3) scale(0.4166666666666667)" fill="#47A248"/>
-            <rect width="16" height="16" rx="4" class="brand-mark-frame"/>
-          </g>
-          <text data-node-label="" data-detail-anchor="" x="537.5" y="478" class="t-primary" font-size="10.3" font-weight="600" text-anchor="middle">MongoDB Database</text>
-        <text data-detail="context" x="537.5" y="494" class="t-muted" font-size="9" text-anchor="middle">16 Multi-Tenant Collections</text>
-        <text data-detail="fine" x="537.5" y="502" class="t-database" font-size="7" text-anchor="middle">Primary Datastore</text>
-        </g>
-
-        <g id="node-redis_store" data-node-id="redis_store" data-node-label="Redis Instance" tabindex="0" role="button" aria-label="Focus Redis Instance, Rate Limits &amp; BullMQ State, Oxiro Cloud Application Environment › Persistence &amp; Cache Tier, Redis" aria-pressed="false" data-node-kind="database" data-node-sublabel="Rate Limits &amp; BullMQ State" data-node-tag="In-Memory Store" data-node-context="Oxiro Cloud Application Environment › Persistence &amp; Cache Tier" data-node-brand="Redis" data-node-brand-id="redis" data-node-brand-status="preset" data-node-brand-source="https://redis.io/brand-guidelines">
-          <title>Redis Instance · Rate Limits &amp; BullMQ State · Oxiro Cloud Application Environment › Persistence &amp; Cache Tier · In-Memory Store · Redis</title>
-          <rect x="680" y="450" width="145" height="60" rx="6" class="c-mask"/>
-          <rect x="680" y="450" width="145" height="60" rx="6" class="c-database" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(686 456) scale(0.6875)">
-            <ellipse cx="8" cy="4" rx="5" ry="2"/>
-            <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
-          </g>
-          <g aria-hidden="true" data-brand-mark="redis" data-brand-title="Redis" data-brand-status="preset" data-brand-source="https://redis.io/brand-guidelines" class="brand-mark" transform="translate(803 456)">
+          <g aria-hidden="true" data-brand-mark="redis" data-brand-title="Redis" data-brand-status="preset" data-brand-source="https://redis.io/brand-guidelines" class="brand-mark" transform="translate(1013 226)">
             <rect width="16" height="16" rx="4" class="brand-mark-badge"/>
             <path d="M22.71 13.145c-1.66 2.092-3.452 4.483-7.038 4.483-3.203 0-4.397-2.825-4.48-5.12.701 1.484 2.073 2.685 4.214 2.63 4.117-.133 6.94-3.852 6.94-7.239 0-4.05-3.022-6.972-8.268-6.972-3.752 0-8.4 1.428-11.455 3.685C2.59 6.937 3.885 9.958 4.35 9.626c2.648-1.904 4.748-3.13 6.784-3.744C8.12 9.244.886 17.05 0 18.425c.1 1.261 1.66 4.648 2.424 4.648.232 0 .431-.133.664-.365a100.49 100.49 0 0 0 5.54-6.765c.222 3.104 1.748 6.898 6.014 6.898 3.819 0 7.604-2.756 9.33-8.965.2-.764-.73-1.361-1.261-.73zm-4.349-5.013c0 1.959-1.926 2.922-3.685 2.922-.941 0-1.664-.247-2.235-.568 1.051-1.592 2.092-3.225 3.21-4.973 1.972.334 2.71 1.43 2.71 2.619z" transform="translate(3 3) scale(0.4166666666666667)" fill="#FF4438"/>
             <rect width="16" height="16" rx="4" class="brand-mark-frame"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="752.5" y="478" class="t-primary" font-size="10.5" font-weight="600" text-anchor="middle">Redis Instance</text>
-        <text data-detail="context" x="752.5" y="494" class="t-muted" font-size="8.7" text-anchor="middle">Rate Limits &amp; BullMQ State</text>
-        <text data-detail="fine" x="752.5" y="502" class="t-database" font-size="7" text-anchor="middle">In-Memory Store</text>
+          <text data-node-label="" data-detail-anchor="" x="962.5" y="248" class="t-primary" font-size="10.5" font-weight="600" text-anchor="middle">Redis + BullMQ</text>
+        <text data-detail="context" x="962.5" y="264" class="t-muted" font-size="9" text-anchor="middle">Queues &amp; Cooldowns</text>
+        <text data-detail="fine" x="962.5" y="272" class="t-messagebus" font-size="7" text-anchor="middle">Transient Queue</text>
+        </g>
+
+        <g id="node-sse_updates" data-node-id="sse_updates" data-node-label="SSE Updates" tabindex="0" role="button" aria-label="Focus SSE Updates, Informs dashboard of change, Oxiro Cloud Platform" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Informs dashboard of change" data-node-tag="Live Stream" data-node-context="Oxiro Cloud Platform">
+          <title>SSE Updates · Informs dashboard of change · Oxiro Cloud Platform · Live Stream</title>
+          <rect x="330" y="380" width="145" height="60" rx="6" class="c-mask"/>
+          <rect x="330" y="380" width="145" height="60" rx="6" class="c-backend" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-backend" transform="translate(336 386) scale(0.6875)">
+            <path d="M4.3 12.5h7.3a2.4 2.4 0 0 0 .2-4.8 4 4 0 0 0-7.5-1.3A3.1 3.1 0 0 0 4.3 12.5Z"/>
+          </g>
+          <text data-node-label="" data-detail-anchor="" x="402.5" y="408" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">SSE Updates</text>
+        <text data-detail="context" x="402.5" y="424" class="t-muted" font-size="8.4" text-anchor="middle">Informs dashboard of change</text>
+        <text data-detail="fine" x="402.5" y="432" class="t-backend" font-size="7" text-anchor="middle">Live Stream</text>
+        </g>
+
+        <g id="node-mongodb_store" data-node-id="mongodb_store" data-node-label="MongoDB" tabindex="0" role="button" aria-label="Focus MongoDB, Authoritative storage, Oxiro Cloud Platform, MongoDB" aria-pressed="false" data-node-kind="database" data-node-sublabel="Authoritative storage" data-node-tag="Single Truth" data-node-context="Oxiro Cloud Platform" data-node-brand="MongoDB" data-node-brand-id="mongodb" data-node-brand-status="preset" data-node-brand-source="https://www.mongodb.com/pressroom">
+          <title>MongoDB · Authoritative storage · Oxiro Cloud Platform · Single Truth · MongoDB</title>
+          <rect x="610" y="380" width="145" height="60" rx="6" class="c-mask"/>
+          <rect x="610" y="380" width="145" height="60" rx="6" class="c-database" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(616 386) scale(0.6875)">
+            <ellipse cx="8" cy="4" rx="5" ry="2"/>
+            <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
+          </g>
+          <g aria-hidden="true" data-brand-mark="mongodb" data-brand-title="MongoDB" data-brand-status="preset" data-brand-source="https://www.mongodb.com/pressroom" class="brand-mark" transform="translate(733 386)">
+            <rect width="16" height="16" rx="4" class="brand-mark-badge"/>
+            <path d="M17.193 9.555c-1.264-5.58-4.252-7.414-4.573-8.115-.28-.394-.53-.954-.735-1.44-.036.495-.055.685-.523 1.184-.723.566-4.438 3.682-4.74 10.02-.282 5.912 4.27 9.435 4.888 9.884l.07.05A73.49 73.49 0 0111.91 24h.481c.114-1.032.284-2.056.51-3.07.417-.296.604-.463.85-.693a11.342 11.342 0 003.639-8.464c.01-.814-.103-1.662-.197-2.218zm-5.336 8.195s0-8.291.275-8.29c.213 0 .49 10.695.49 10.695-.381-.045-.765-1.76-.765-2.405z" transform="translate(3 3) scale(0.4166666666666667)" fill="#47A248"/>
+            <rect width="16" height="16" rx="4" class="brand-mark-frame"/>
+          </g>
+          <text data-node-label="" data-detail-anchor="" x="682.5" y="408" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">MongoDB</text>
+        <text data-detail="context" x="682.5" y="424" class="t-muted" font-size="9" text-anchor="middle">Authoritative storage</text>
+        <text data-detail="fine" x="682.5" y="432" class="t-database" font-size="7" text-anchor="middle">Single Truth</text>
+        </g>
+
+        <g id="node-webhook_processing" data-node-id="webhook_processing" data-node-label="Webhook Processing" tabindex="0" role="button" aria-label="Focus Webhook Processing, Validates &amp; deduplicates, Oxiro Cloud Platform" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Validates &amp; deduplicates" data-node-tag="Event Ingress" data-node-context="Oxiro Cloud Platform">
+          <title>Webhook Processing · Validates &amp; deduplicates · Oxiro Cloud Platform · Event Ingress</title>
+          <rect x="890" y="380" width="145" height="60" rx="6" class="c-mask"/>
+          <rect x="890" y="380" width="145" height="60" rx="6" class="c-backend" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-backend" transform="translate(896 386) scale(0.6875)">
+            <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
+            <path d="m5.8 8 1.5 1.5 3-3"/>
+          </g>
+          <text data-node-label="" data-detail-anchor="" x="962.5" y="408" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Webhook Processing</text>
+        <text data-detail="context" x="962.5" y="424" class="t-muted" font-size="9" text-anchor="middle">Validates &amp; deduplicates</text>
+        <text data-detail="fine" x="962.5" y="432" class="t-backend" font-size="7" text-anchor="middle">Event Ingress</text>
+        </g>
+
+        <g id="node-whatsapp_meta_api" data-node-id="whatsapp_meta_api" data-node-label="WhatsApp / Meta API" tabindex="0" role="button" aria-label="Focus WhatsApp / Meta API, Outbound &amp; delivery events, Meta WhatsApp Cloud, WhatsApp" aria-pressed="false" data-node-kind="external" data-node-sublabel="Outbound &amp; delivery events" data-node-tag="Cloud Platform" data-node-context="Meta WhatsApp Cloud" data-node-brand="WhatsApp" data-node-brand-id="whatsapp" data-node-brand-status="preset" data-node-brand-source="https://about.meta.com/brand/resources/whatsapp/whatsapp-brand">
+          <title>WhatsApp / Meta API · Outbound &amp; delivery events · Meta WhatsApp Cloud · Cloud Platform · WhatsApp</title>
+          <rect x="1170" y="300" width="150" height="60" rx="6" class="c-mask"/>
+          <rect x="1170" y="300" width="150" height="60" rx="6" class="c-external" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="external" class="semantic-sigil s-external" transform="translate(1176 306) scale(0.6875)">
+            <rect x="2.5" y="5" width="8.5" height="8" rx="1.5"/>
+            <path d="M8 2.5h5.5V8M13.5 2.5 7.5 8.5"/>
+          </g>
+          <g aria-hidden="true" data-brand-mark="whatsapp" data-brand-title="WhatsApp" data-brand-status="preset" data-brand-source="https://about.meta.com/brand/resources/whatsapp/whatsapp-brand" class="brand-mark" transform="translate(1298 306)">
+            <rect width="16" height="16" rx="4" class="brand-mark-badge"/>
+            <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z" transform="translate(3 3) scale(0.4166666666666667)" fill="#25D366"/>
+            <rect width="16" height="16" rx="4" class="brand-mark-frame"/>
+          </g>
+          <text data-node-label="" data-detail-anchor="" x="1245" y="328" class="t-primary" font-size="8.2" font-weight="600" text-anchor="middle">WhatsApp / Meta API</text>
+        <text data-detail="context" x="1245" y="344" class="t-muted" font-size="9" text-anchor="middle">Outbound &amp; delivery events</text>
+        <text data-detail="fine" x="1245" y="352" class="t-external" font-size="7" text-anchor="middle">Cloud Platform</text>
         </g>
 
         <!-- Connection labels -->
-        <g data-detail="context" data-edge-from="client_apps" data-edge-to="api_gateway" data-edge-label="HTTPS REST" data-edge-key="0" data-edge-id="client-to-gateway">
-          <rect x="191" y="210" width="58" height="14" rx="3" class="c-mask"/>
-          <text x="220" y="220" class="t-edge-emphasis" font-size="8" text-anchor="middle">HTTPS REST</text>
+        <g data-detail="context" data-edge-from="user_member" data-edge-to="frontend_app" data-edge-label="uses dashboard" data-edge-key="0" data-edge-id="user-to-frontend">
+          <rect x="39.300000000000004" y="173" width="77.2" height="14" rx="3" class="c-mask"/>
+          <text x="77.9" y="183" class="t-edge-emphasis" font-size="8" text-anchor="middle">uses dashboard</text>
         </g>
-        <g data-detail="context" data-edge-from="api_gateway" data-edge-to="campaign_engine" data-edge-label="campaign API" data-edge-key="1" data-edge-id="gateway-to-campaign">
-          <rect x="392.45" y="150" width="67.6" height="14" rx="3" class="c-mask"/>
-          <text x="426.25" y="160" class="t-edge-default" font-size="8" text-anchor="middle">campaign API</text>
+        <g data-detail="context" data-edge-from="frontend_app" data-edge-to="backend_api" data-edge-label="HTTPS REST" data-edge-key="1" data-edge-id="frontend-to-backend">
+          <rect x="233.5" y="221.95" width="58" height="14" rx="3" class="c-mask"/>
+          <text x="262.5" y="231.95" class="t-edge-emphasis" font-size="8" text-anchor="middle">HTTPS REST</text>
         </g>
-        <g data-detail="context" data-edge-from="api_gateway" data-edge-to="team_inbox" data-edge-label="inbox API" data-edge-key="2" data-edge-id="gateway-to-inbox">
-          <rect x="398.4" y="210" width="53.199999999999996" height="14" rx="3" class="c-mask"/>
-          <text x="425" y="220" class="t-edge-default" font-size="8" text-anchor="middle">inbox API</text>
+        <g data-detail="context" data-edge-from="backend_api" data-edge-to="business_modules" data-edge-label="routes &amp; auth" data-edge-key="2" data-edge-id="backend-to-modules">
+          <rect x="506.3" y="230" width="72.4" height="14" rx="3" class="c-mask"/>
+          <text x="542.5" y="240" class="t-edge-default" font-size="8" text-anchor="middle">routes &amp; auth</text>
         </g>
-        <g data-detail="context" data-edge-from="api_gateway" data-edge-to="commerce_service" data-edge-label="orders API" data-edge-key="3" data-edge-id="gateway-to-orders">
-          <rect x="396" y="277" width="58" height="14" rx="3" class="c-mask"/>
-          <text x="425" y="287" class="t-edge-default" font-size="8" text-anchor="middle">orders API</text>
+        <g data-detail="context" data-edge-from="business_modules" data-edge-to="redis_queue" data-edge-label="enqueues jobs" data-edge-key="3" data-edge-id="modules-to-redis">
+          <rect x="786.3" y="230" width="72.4" height="14" rx="3" class="c-mask"/>
+          <text x="822.5" y="240" class="t-edge-default" font-size="8" text-anchor="middle">enqueues jobs</text>
         </g>
-        <g data-detail="context" data-edge-from="campaign_engine" data-edge-to="outbound_queue" data-edge-label="enqueue bulk" data-edge-key="4" data-edge-id="campaign-to-queue">
-          <rect x="608.7" y="90" width="67.6" height="14" rx="3" class="c-mask"/>
-          <text x="642.5" y="100" class="t-edge-emphasis" font-size="8" text-anchor="middle">enqueue bulk</text>
+        <g data-detail="context" data-edge-from="business_modules" data-edge-to="mongodb_store" data-edge-label="authoritative data" data-edge-key="4" data-edge-id="modules-to-mongo">
+          <rect x="580.0999999999999" y="323" width="96.39999999999999" height="14" rx="3" class="c-mask"/>
+          <text x="628.3" y="333" class="t-edge-emphasis" font-size="8" text-anchor="middle">authoritative data</text>
         </g>
-        <g data-detail="context" data-edge-from="outbound_queue" data-edge-to="outbound_worker" data-edge-label="BullMQ pop" data-edge-key="5" data-edge-id="queue-to-worker">
-          <rect x="833.5" y="90" width="58" height="14" rx="3" class="c-mask"/>
-          <text x="862.5" y="100" class="t-edge-emphasis" font-size="8" text-anchor="middle">BullMQ pop</text>
+        <g data-detail="context" data-edge-from="redis_queue" data-edge-to="whatsapp_meta_api" data-edge-label="outbound dispatch" data-edge-key="5" data-edge-id="redis-to-whatsapp">
+          <rect x="1056.7" y="265.45" width="91.6" height="14" rx="3" class="c-mask"/>
+          <text x="1102.5" y="275.45" class="t-edge-emphasis" font-size="8" text-anchor="middle">outbound dispatch</text>
         </g>
-        <g data-detail="context" data-edge-from="outbound_worker" data-edge-to="outbound_gateway" data-edge-label="process job" data-edge-key="6" data-edge-id="worker-to-gateway">
-          <rect x="903.7" y="163" width="62.8" height="14" rx="3" class="c-mask"/>
-          <text x="935.1" y="173" class="t-edge-emphasis" font-size="8" text-anchor="middle">process job</text>
+        <g data-detail="context" data-edge-from="whatsapp_meta_api" data-edge-to="webhook_processing" data-edge-label="delivery &amp; inbound" data-edge-key="6" data-edge-id="whatsapp-to-webhook">
+          <rect x="1054.3" y="353.5" width="96.39999999999999" height="14" rx="3" class="c-mask"/>
+          <text x="1102.5" y="363.5" class="t-edge-emphasis" font-size="8" text-anchor="middle">delivery &amp; inbound</text>
         </g>
-        <g data-detail="context" data-edge-from="outbound_gateway" data-edge-to="compliance_guard" data-edge-label="policy check" data-edge-key="7" data-edge-id="outbound-to-compliance">
-          <rect x="828.7" y="203" width="67.6" height="14" rx="3" class="c-mask"/>
-          <text x="862.5" y="213" class="t-edge-security" font-size="8" text-anchor="middle">policy check</text>
+        <g data-detail="context" data-edge-from="webhook_processing" data-edge-to="mongodb_store" data-edge-label="persists status" data-edge-key="7" data-edge-id="webhook-to-mongo">
+          <rect x="781.5" y="390" width="82" height="14" rx="3" class="c-mask"/>
+          <text x="822.5" y="400" class="t-edge-emphasis" font-size="8" text-anchor="middle">persists status</text>
         </g>
-        <g data-detail="context" data-edge-from="outbound_gateway" data-edge-to="rate_limiter" data-edge-label="check limits" data-edge-key="8" data-edge-id="outbound-to-limiter">
-          <rect x="828.7" y="273.5" width="67.6" height="14" rx="3" class="c-mask"/>
-          <text x="862.5" y="283.5" class="t-edge-security" font-size="8" text-anchor="middle">check limits</text>
+        <g data-detail="context" data-edge-from="mongodb_store" data-edge-to="sse_updates" data-edge-label="change event" data-edge-key="8" data-edge-id="mongo-to-sse">
+          <rect x="508.7" y="390" width="67.6" height="14" rx="3" class="c-mask"/>
+          <text x="542.5" y="400" class="t-edge-default" font-size="8" text-anchor="middle">change event</text>
         </g>
-        <g data-detail="context" data-edge-from="outbound_gateway" data-edge-to="meta_api_adapter" data-edge-label="send message" data-edge-key="9" data-edge-id="outbound-to-adapter">
-          <rect x="1048.7" y="210" width="67.6" height="14" rx="3" class="c-mask"/>
-          <text x="1082.5" y="220" class="t-edge-emphasis" font-size="8" text-anchor="middle">send message</text>
-        </g>
-        <g data-detail="context" data-edge-from="meta_api_adapter" data-edge-to="meta_platform" data-edge-label="POST /messages" data-edge-key="10" data-edge-id="adapter-to-meta">
-          <rect x="1303.5" y="235.725" width="77.2" height="14" rx="3" class="c-mask"/>
-          <text x="1342.1" y="245.725" class="t-edge-emphasis" font-size="8" text-anchor="middle">POST /messages</text>
-        </g>
-        <g data-detail="context" data-edge-from="meta_platform" data-edge-to="webhook_ingress" data-edge-label="POST /webhooks" data-edge-key="11" data-edge-id="meta-to-webhook">
-          <rect x="1214.3000000000002" y="303.25" width="77.2" height="14" rx="3" class="c-mask"/>
-          <text x="1252.9" y="313.25" class="t-edge-emphasis" font-size="8" text-anchor="middle">POST /webhooks</text>
-        </g>
-        <g data-detail="context" data-edge-from="webhook_ingress" data-edge-to="inbound_processor" data-edge-label="parse payload" data-edge-key="12" data-edge-id="webhook-to-processor">
-          <rect x="1046.3" y="330" width="72.4" height="14" rx="3" class="c-mask"/>
-          <text x="1082.5" y="340" class="t-edge-default" font-size="8" text-anchor="middle">parse payload</text>
-        </g>
-        <g data-detail="context" data-edge-from="rate_limiter" data-edge-to="redis_store" data-edge-label="atomic Lua" data-edge-key="13" data-edge-id="limiter-to-redis">
-          <rect x="688.5" y="408" width="58" height="14" rx="3" class="c-mask"/>
-          <text x="717.5" y="418" class="t-edge-dashed" font-size="8" text-anchor="middle">atomic Lua</text>
-        </g>
-        <g data-detail="context" data-edge-from="commerce_service" data-edge-to="mongodb_cluster" data-edge-label="order collection" data-edge-key="14" data-edge-id="orders-to-mongo">
-          <rect x="439.70000000000005" y="408" width="86.8" height="14" rx="3" class="c-mask"/>
-          <text x="483.1" y="418" class="t-edge-dashed" font-size="8" text-anchor="middle">order collection</text>
+        <g data-detail="context" data-edge-from="sse_updates" data-edge-to="frontend_app" data-edge-label="live SSE refresh" data-edge-key="9" data-edge-id="sse-to-frontend">
+          <rect x="219.1" y="313.5" width="86.8" height="14" rx="3" class="c-mask"/>
+          <text x="262.5" y="323.5" class="t-edge-dashed" font-size="8" text-anchor="middle">live SSE refresh</text>
         </g>
 
         <!-- Boundary labels (foreground masks keep routes out of titles) -->
-        <g data-graph-role="structural-frame-label" data-composition-frame-id="0" data-composition-frame-kind="region" data-composition-frame-label="Oxiro Cloud Application Environment">
-          <rect data-graph-role="structural-frame-label-mask" x="232" y="40" width="215.258085516129" height="17" rx="3" class="c-mask"/>
-          <text data-boundary-label="" x="236" y="53.774194548387094" class="t-cloud" font-size="9.774194548387095" font-weight="600">Oxiro Cloud Application Environment</text>
+        <g data-graph-role="structural-frame-label" data-composition-frame-id="0" data-composition-frame-kind="region" data-composition-frame-label="Oxiro Cloud Platform">
+          <rect data-graph-role="structural-frame-label-mask" x="34" y="200" width="118" height="16" rx="3" class="c-mask"/>
+          <text data-boundary-label="" x="38" y="213" class="t-cloud" font-size="9" font-weight="600">Oxiro Cloud Platform</text>
         </g>
 
-        <g data-graph-role="structural-frame-label" data-composition-frame-id="1" data-composition-frame-kind="security-group" data-composition-frame-label="Service Mesh &amp; Worker Pool">
-          <rect data-graph-role="structural-frame-label-mask" x="240" y="59" width="162.47743495483869" height="17" rx="3" class="c-mask"/>
-          <text data-boundary-label="" x="244" y="72.7741945483871" class="t-security" font-size="9.774194548387095" font-weight="600">Service Mesh &amp; Worker Pool</text>
-        </g>
-
-        <g data-graph-role="structural-frame-label" data-composition-frame-id="2" data-composition-frame-kind="security-group" data-composition-frame-label="Persistence &amp; Cache Tier">
-          <rect data-graph-role="structural-frame-label-mask" x="450" y="429" width="150.74840149677416" height="17" rx="3" class="c-mask"/>
-          <text data-boundary-label="" x="454" y="442.7741945483871" class="t-security" font-size="9.774194548387095" font-weight="600">Persistence &amp; Cache Tier</text>
+        <g data-graph-role="structural-frame-label" data-composition-frame-id="1" data-composition-frame-kind="region" data-composition-frame-label="Meta WhatsApp Cloud">
+          <rect data-graph-role="structural-frame-label-mask" x="1159" y="280" width="112.6" height="16" rx="3" class="c-mask"/>
+          <text data-boundary-label="" x="1163" y="293" class="t-cloud" font-size="9" font-weight="600">Meta WhatsApp Cloud</text>
         </g>
 
         <!-- Legend -->
         <g data-legend="" data-legend-bridge="">
-          <text x="40" y="562" class="t-primary" font-size="12" font-weight="650">Legend</text>
-          <g data-legend-semantic-kind="backend" data-legend-kind="backend" data-legend-label="Backend" data-legend-x="40" data-legend-baseline="582" data-legend-width="78">
-            <rect x="40" y="573" width="16" height="10" rx="2.5" class="c-backend" stroke-width="1"/>
-            <text x="62" y="582" class="t-muted" font-size="10" font-weight="500">Backend</text>
+          <text x="40" y="492" class="t-primary" font-size="12" font-weight="650">Legend</text>
+          <g data-legend-semantic-kind="frontend" data-legend-kind="frontend" data-legend-label="Frontend" data-legend-x="40" data-legend-baseline="512" data-legend-width="83">
+            <rect x="40" y="503" width="16" height="10" rx="2.5" class="c-frontend" stroke-width="1"/>
+            <text x="62" y="512" class="t-muted" font-size="10" font-weight="500">Frontend</text>
           </g>
-          <g data-legend-semantic-kind="database" data-legend-kind="database" data-legend-label="Database" data-legend-x="140" data-legend-baseline="582" data-legend-width="83">
-            <rect x="140" y="573" width="16" height="10" rx="2.5" class="c-database" stroke-width="1"/>
-            <text x="162" y="582" class="t-muted" font-size="10" font-weight="500">Database</text>
+          <g data-legend-semantic-kind="backend" data-legend-kind="backend" data-legend-label="Backend" data-legend-x="145" data-legend-baseline="512" data-legend-width="78">
+            <rect x="145" y="503" width="16" height="10" rx="2.5" class="c-backend" stroke-width="1"/>
+            <text x="167" y="512" class="t-muted" font-size="10" font-weight="500">Backend</text>
           </g>
-          <g data-legend-semantic-kind="security" data-legend-kind="security" data-legend-label="Security" data-legend-x="245" data-legend-baseline="582" data-legend-width="83">
-            <rect x="245" y="573" width="16" height="10" rx="2.5" class="c-security" stroke-width="1"/>
-            <text x="267" y="582" class="t-muted" font-size="10" font-weight="500">Security</text>
+          <g data-legend-semantic-kind="database" data-legend-kind="database" data-legend-label="Database" data-legend-x="245" data-legend-baseline="512" data-legend-width="83">
+            <rect x="245" y="503" width="16" height="10" rx="2.5" class="c-database" stroke-width="1"/>
+            <text x="267" y="512" class="t-muted" font-size="10" font-weight="500">Database</text>
           </g>
-          <g data-legend-semantic-kind="messagebus" data-legend-kind="messagebus" data-legend-label="Message bus" data-legend-x="350" data-legend-baseline="582" data-legend-width="98">
-            <rect x="350" y="573" width="16" height="10" rx="2.5" class="c-messagebus" stroke-width="1"/>
-            <text x="372" y="582" class="t-muted" font-size="10" font-weight="500">Message bus</text>
+          <g data-legend-semantic-kind="messagebus" data-legend-kind="messagebus" data-legend-label="Message bus" data-legend-x="350" data-legend-baseline="512" data-legend-width="98">
+            <rect x="350" y="503" width="16" height="10" rx="2.5" class="c-messagebus" stroke-width="1"/>
+            <text x="372" y="512" class="t-muted" font-size="10" font-weight="500">Message bus</text>
           </g>
-          <g data-legend-semantic-kind="external" data-legend-kind="external" data-legend-label="External" data-legend-x="470" data-legend-baseline="582" data-legend-width="83">
-            <rect x="470" y="573" width="16" height="10" rx="2.5" class="c-external" stroke-width="1"/>
-            <text x="492" y="582" class="t-muted" font-size="10" font-weight="500">External</text>
+          <g data-legend-semantic-kind="external" data-legend-kind="external" data-legend-label="External" data-legend-x="470" data-legend-baseline="512" data-legend-width="83">
+            <rect x="470" y="503" width="16" height="10" rx="2.5" class="c-external" stroke-width="1"/>
+            <text x="492" y="512" class="t-muted" font-size="10" font-weight="500">External</text>
           </g>
         </g>
       </svg>
@@ -5576,48 +5448,50 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <div class="card">
         <div class="card-header">
           <div class="card-dot cyan"></div>
-          <h3>API Gateway &amp; Ingress</h3>
+          <h3>Oxiro Simplified Architecture &amp; Workflow</h3>
         </div>
         <ul>
-          <li>Express 4.21 server on port 5001 with Helmet security headers and CORS middleware</li>
-          <li>Meta webhook subscription challenge verification and inbound event routing</li>
-          <li>Idempotent WebhookEvent audit log keyed by provider event ID preventing duplicate processing</li>
+          <li>User / Team Member uses the React 19 SPA dashboard for all operational workflows.</li>
+          <li>Frontend calls Express Backend API with JWT/API Key RBAC and strict tenant isolation.</li>
+          <li>Backend delegates to Business Modules (Inbox, Campaigns, Templates, Rules, Orders) backed by authoritative MongoDB.</li>
+          <li>Outbound messages enqueue to Redis + BullMQ for throttled Graph API dispatch, while inbound webhooks deduplicate and notify the frontend via SSE.</li>
         </ul>
       </div>
 
       <div class="card">
         <div class="card-header">
           <div class="card-dot emerald"></div>
-          <h3>Queues &amp; Execution</h3>
+          <h3>Primary System Sequences</h3>
         </div>
         <ul>
-          <li>Centralized BullMQ oxiro-outbound queue backed by Redis with retry backoff strategy</li>
-          <li>OutboundWorker re-evaluates campaign state (PAUSED / CANCELLED) before message dispatch</li>
-          <li>Send-time recipient marketing consent and opt-out checks prevent non-compliant delivery</li>
-        </ul>
-      </div>
-
-      <div class="card">
-        <div class="card-header">
-          <div class="card-dot rose"></div>
-          <h3>Policy &amp; Compliance</h3>
-        </div>
-        <ul>
-          <li>Outbound rate limiter enforces phone number, tenant, and marketing frequency caps via Redis Lua</li>
-          <li>24-hour customer service window enforcement for session messages vs pre-approved templates</li>
-          <li>Opt-out directive handling (STOP, UNSUBSCRIBE) with verifiable consent history</li>
+          <li>Sending a campaign: User → Campaign API → Validation &amp; authorization → Campaign &amp; recipient records → Queue → WhatsApp API → Delivery webhook → Database update → Dashboard refresh.</li>
+          <li>Receiving customer message: Customer → WhatsApp webhook → Signature validation &amp; deduplication → Persisted message &amp; response processing → Inbox / auto-reply / follow-up logic → Authorized dashboard update.</li>
+          <li>Shared data &amp; tenant isolation: Dashboard → Authenticated API → Tenant-scoped query → MongoDB → API response → Dashboard. Shared infrastructure strictly prevents cross-tenant access.</li>
         </ul>
       </div>
 
       <div class="card">
         <div class="card-header">
           <div class="card-dot amber"></div>
-          <h3>Multi-Tenant Persistence</h3>
+          <h3>Campaign Reconciliation — In Progress</h3>
         </div>
         <ul>
-          <li>MongoDB Atlas stores 16 tenant-isolated domain collections via Mongoose models</li>
-          <li>Atomic per-day OrderCounter sequence generates collision-safe numbers (OX-YYYYMMDD-NNNNNN)</li>
-          <li>Team Inbox provides real-time Server-Sent Events (SSE) broadcasting and agent handoff</li>
+          <li>Purpose: Rebuild campaign counters from authoritative recipient records; Ensure REPLIED recipients are counted correctly; Prevent duplicate events or late status updates from corrupting counters; Preserve tenant isolation and concurrency safety; Add regression tests and verify backend build.</li>
+          <li>Completion Gate: Targeted reconciliation tests pass; Related webhook status tests pass; Backend build passes; Remaining risks are documented.</li>
+          <li>Verification Status: Reconciliation audit &amp; remediation implemented and verified (8/8 pass in campaign_reconciliation_invariants.test.ts, 11/11 in security_webhook_concurrency_phase3j12.test.ts, full test suite clean). Task card tracked as In Progress per lifecycle gates.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot rose"></div>
+          <h3>Project Lifecycle &amp; Development Status</h3>
+        </div>
+        <ul>
+          <li>Completed Modules: Authentication, Dashboard, Inbox, Contacts, Campaigns, Templates, Segments, Orders, Settings/Onboarding, Responses/Follow-ups, and Auto Replies (all verified in repository test suites).</li>
+          <li>Current Task: Campaign Reconciliation correctness audit and remediation (verifying counter invariants &amp; status monotonicity).</li>
+          <li>Next Task: Reports &amp; Analytics implementation (scheduled immediately after reconciliation verification is finalized).</li>
+          <li>Deferred: External Meta Tech Provider App Review and business verification (pending production launch deployment).</li>
         </ul>
       </div>
     </div>

@@ -2,7 +2,7 @@ import mongoose, { ClientSession, Types } from 'mongoose';
 import { Message, WebhookEvent, Campaign, CampaignRecipient } from '../../models';
 import { logger } from '../../utils/logger';
 import { tenantResolverService } from './tenantResolver';
-import { webhookClaimManager } from './webhookClaimManager';
+import { webhookClaimManager, InFlightHeartbeat } from './webhookClaimManager';
 import { inboundLedgerService } from './inboundLedger.service';
 import { ParsedStatusEvent } from '../whatsappWebhook.service';
 import { inboxEventsService } from '../inbox/inboxEvents.service';
@@ -103,8 +103,15 @@ export class WhatsAppStatusProcessor {
     }
 
     const { claimId, event: webhookEvent } = claimResult;
+    let heartbeat: InFlightHeartbeat | undefined;
 
     try {
+      heartbeat = webhookClaimManager.createHeartbeat(webhookEvent._id, claimId, {
+        intervalMs: 10000,
+        extensionMs: 30000,
+      });
+      heartbeat.start();
+
       if (this.testHooks?.beforeMessageLookup) {
         await this.testHooks.beforeMessageLookup(claimId, messageId);
       }
@@ -204,6 +211,22 @@ export class WhatsAppStatusProcessor {
         );
         await webhookClaimManager.completeClaim(webhookEvent._id, claimId, { tenantId: webhookEvent.tenantId });
         return;
+      }
+
+      // Rule: Late failure cannot overwrite a recipient that was already delivered, read, or replied
+      if (normalizedStatus === 'failed') {
+        const advancedRecipient = await CampaignRecipient.findOne({
+          tenantId: message.tenantId,
+          providerMessageId: messageId,
+          status: { $in: ['DELIVERED', 'READ', 'REPLIED'] },
+        });
+        if (advancedRecipient) {
+          logger.info(
+            `[WhatsApp Status] Ignoring late failure for message ${messageId}: recipient is already "${advancedRecipient.status}".`
+          );
+          await webhookClaimManager.completeClaim(webhookEvent._id, claimId, { tenantId: webhookEvent.tenantId });
+          return;
+        }
       }
 
       // Rule: Once a message is 'read', older status events (like 'delivered' or 'sent') must NOT move it backwards
@@ -321,12 +344,39 @@ export class WhatsAppStatusProcessor {
         );
       }
 
+      let updatedMessage: any = null;
       try {
-        await Message.findByIdAndUpdate(
-          message._id,
+        // Atomic Monotonic Status Progression Guard:
+        // Ensure concurrent delayed or out-of-order status webhooks cannot move status backwards
+        const statusFilter: Record<string, unknown> = {
+          _id: message._id,
+          tenantId: message.tenantId,
+        };
+
+        if (normalizedStatus === 'sent') {
+          statusFilter['$or'] = [
+            { 'provider.status': { $in: ['accepted', null, undefined] } },
+            { 'provider.status': { $exists: false } },
+          ];
+        } else if (normalizedStatus === 'delivered') {
+          statusFilter['provider.status'] = { $nin: ['delivered', 'read', 'failed'] };
+        } else if (normalizedStatus === 'read') {
+          statusFilter['provider.status'] = { $nin: ['read', 'failed'] };
+        } else if (normalizedStatus === 'failed') {
+          statusFilter['provider.status'] = { $nin: ['delivered', 'read'] };
+        }
+
+        updatedMessage = await Message.findOneAndUpdate(
+          statusFilter,
           { $set: updateFields },
           { returnDocument: 'after', ...(session ? { session } : {}) }
         );
+
+        if (!updatedMessage) {
+          logger.info(
+            `[WhatsApp Status] Message ${messageId} was already concurrently transitioned to a higher or equal status. Skipping write.`
+          );
+        }
 
         // ----------------------------------------------------------------------
         // 6. RECONCILE CAMPAIGN RECIPIENT & AGGREGATE COUNTERS
@@ -340,6 +390,15 @@ export class WhatsAppStatusProcessor {
           claimId,
           session,
         });
+
+        // Fencing check: ensure lease was not lost during status processing
+        if (!heartbeat.isActive() || !(await webhookClaimManager.isClaimActive(webhookEvent._id, claimId))) {
+          logger.warn(`⚠️ [WhatsApp Status] Fencing: Stale worker lost claim before commit. Aborting.`);
+          if (session && session.inTransaction()) {
+            await session.abortTransaction();
+          }
+          return;
+        }
 
         if (session && session.inTransaction()) {
           await session.commitTransaction();
@@ -355,15 +414,17 @@ export class WhatsAppStatusProcessor {
         }
       }
 
-      // Emit tenant-scoped SSE event to Team Inbox clients (POST-COMMIT)
-      inboxEventsService.emitToTenant(message.tenantId, 'message.status.updated', {
-        messageId: message._id.toString(),
-        whatsappMessageId: messageId,
-        conversationId: message.conversationId ? message.conversationId.toString() : undefined,
-        status: normalizedStatus.toUpperCase(),
-        timestamp: statusDate.toISOString(),
-        error: safeError,
-      });
+      // Emit tenant-scoped SSE event to Team Inbox clients (POST-COMMIT) only if status actually advanced
+      if (updatedMessage) {
+        inboxEventsService.emitToTenant(message.tenantId, 'message.status.updated', {
+          messageId: message._id.toString(),
+          whatsappMessageId: messageId,
+          conversationId: message.conversationId ? message.conversationId.toString() : undefined,
+          status: normalizedStatus.toUpperCase(),
+          timestamp: statusDate.toISOString(),
+          error: safeError,
+        });
+      }
 
       if (this.testHooks?.beforeClaimComplete) {
         await this.testHooks.beforeClaimComplete(claimId, messageId);
@@ -382,6 +443,8 @@ export class WhatsAppStatusProcessor {
           logger.error('[WhatsApp Status] Failed to update WebhookEvent error status:', err);
         });
       }
+    } finally {
+      heartbeat?.stop();
     }
   }
 
@@ -427,11 +490,35 @@ export class WhatsAppStatusProcessor {
         );
         if (recipient) {
           // Link providerMessageId onto recipient record within session
+          const wasQueued = ['QUEUED', 'PENDING', 'ELIGIBLE'].includes(recipient.status);
           await CampaignRecipient.updateOne(
             { _id: recipient._id },
-            { $set: { providerMessageId, status: 'SENT', sentAt: recipient.sentAt || statusDate } },
+            {
+              $set: {
+                providerMessageId,
+                status: 'SENT',
+                sentAt: recipient.sentAt || statusDate,
+                ...(wasQueued ? { 'countersIncremented.sent': true } : {}),
+              },
+            },
             session ? { session } : {}
           );
+          if (wasQueued && !recipient.countersIncremented?.sent) {
+            await Campaign.updateOne(
+              { _id: recipient.campaignId, tenantId },
+              { $inc: { 'counters.sent': 1, 'counters.queued': -1 } },
+              session ? { session } : {}
+            );
+          }
+          recipient.providerMessageId = providerMessageId;
+          recipient.status = 'SENT';
+          if (wasQueued) {
+            if (!recipient.countersIncremented) {
+              recipient.countersIncremented = { delivered: false, read: false, replied: false, sent: true };
+            } else {
+              recipient.countersIncremented.sent = true;
+            }
+          }
           logger.info(
             `🔗 [WhatsApp Status] Correlated early status webhook to CampaignRecipient ${recipient._id} (campaign: ${msg.campaignId})`
           );
@@ -490,6 +577,12 @@ export class WhatsAppStatusProcessor {
           logger.info(
             `📊 [CampaignAnalytics] Recipient ${recipient._id} marked DELIVERED for campaign ${recipient.campaignId} (tx)`
           );
+        } else if (recipient.status === 'REPLIED' && !recipient.countersIncremented?.delivered) {
+          await CampaignRecipient.updateOne(
+            { _id: recipient._id, status: 'REPLIED', 'countersIncremented.delivered': { $ne: true } },
+            { $set: { deliveredAt: statusDate, 'countersIncremented.delivered': true } },
+            { session }
+          );
         }
       } else {
         // Standalone recoverable path
@@ -497,6 +590,11 @@ export class WhatsAppStatusProcessor {
           await CampaignRecipient.updateOne(
             { _id: recipient._id, status: 'SENT' },
             { $set: { status: 'DELIVERED', deliveredAt: statusDate } }
+          );
+        } else if (recipient.status === 'REPLIED' && !recipient.countersIncremented?.delivered) {
+          await CampaignRecipient.updateOne(
+            { _id: recipient._id, status: 'REPLIED' },
+            { $set: { deliveredAt: statusDate, 'countersIncremented.delivered': true } }
           );
         }
 
@@ -510,7 +608,7 @@ export class WhatsAppStatusProcessor {
           const deliveredCount = await CampaignRecipient.countDocuments({
             tenantId,
             campaignId: recipient.campaignId,
-            status: { $in: ['DELIVERED', 'READ'] },
+            status: { $in: ['DELIVERED', 'READ', 'REPLIED'] },
           });
 
           await Campaign.updateOne(
@@ -621,6 +719,32 @@ export class WhatsAppStatusProcessor {
               await this.testHooks.afterCampaignUpdateBeforeRecipientRecoveryFlag(claimId || '', providerMessageId);
             }
           }
+        } else if (recipient.status === 'REPLIED' && !recipient.countersIncremented?.read) {
+          const updatedReplied = await CampaignRecipient.findOneAndUpdate(
+            {
+              _id: recipient._id,
+              status: 'REPLIED',
+              'countersIncremented.read': { $ne: true },
+            },
+            {
+              $set: {
+                readAt: statusDate,
+                'countersIncremented.read': true,
+                ...(!recipient.countersIncremented?.delivered
+                  ? { deliveredAt: statusDate, 'countersIncremented.delivered': true }
+                  : {}),
+              },
+            },
+            { returnDocument: 'after', session }
+          );
+
+          if (updatedReplied) {
+            await Campaign.updateOne(
+              { _id: recipient.campaignId, tenantId },
+              { $inc: { 'counters.read': 1, readCount: 1 } },
+              { session }
+            );
+          }
         }
       } else {
         // Standalone recoverable path
@@ -642,12 +766,16 @@ export class WhatsAppStatusProcessor {
               CampaignRecipient.countDocuments({
                 tenantId,
                 campaignId: recipient.campaignId,
-                status: { $in: ['DELIVERED', 'READ'] },
+                status: { $in: ['DELIVERED', 'READ', 'REPLIED'] },
               }),
               CampaignRecipient.countDocuments({
                 tenantId,
                 campaignId: recipient.campaignId,
-                status: 'READ',
+                $or: [
+                  { status: 'READ' },
+                  { 'countersIncremented.read': true },
+                  { readAt: { $ne: null } },
+                ],
               }),
             ]);
 
@@ -708,7 +836,11 @@ export class WhatsAppStatusProcessor {
             const readCount = await CampaignRecipient.countDocuments({
               tenantId,
               campaignId: recipient.campaignId,
-              status: 'READ',
+              $or: [
+                { status: 'READ' },
+                { 'countersIncremented.read': true },
+                { readAt: { $ne: null } },
+              ],
             });
 
             await Campaign.updateOne(
@@ -737,6 +869,46 @@ export class WhatsAppStatusProcessor {
               { $set: { 'countersIncremented.read': true } }
             );
           }
+        } else if (recipient.status === 'REPLIED' && !recipient.countersIncremented?.read) {
+          await CampaignRecipient.updateOne(
+            { _id: recipient._id, status: 'REPLIED' },
+            {
+              $set: {
+                readAt: statusDate,
+                'countersIncremented.read': true,
+                ...(!recipient.countersIncremented?.delivered
+                  ? { deliveredAt: statusDate, 'countersIncremented.delivered': true }
+                  : {}),
+              },
+            }
+          );
+
+          const readCount = await CampaignRecipient.countDocuments({
+            tenantId,
+            campaignId: recipient.campaignId,
+            $or: [
+              { status: 'READ' },
+              { 'countersIncremented.read': true },
+              { readAt: { $ne: null } },
+            ],
+          });
+
+          await Campaign.updateOne(
+            { _id: recipient.campaignId, tenantId },
+            [
+              {
+                $set: {
+                  'counters.read': {
+                    $max: [{ $ifNull: ['$counters.read', 0] }, readCount],
+                  },
+                  readCount: {
+                    $max: [{ $ifNull: ['$readCount', 0] }, readCount],
+                  },
+                },
+              },
+            ],
+            { updatePipeline: true } as any
+          );
         }
       }
     } else if (normalizedStatus === 'failed') {
