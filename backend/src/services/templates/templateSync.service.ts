@@ -5,6 +5,8 @@ import {
   TemplateStatus,
   TemplateCategory,
   computeTemplateVariableCount,
+  canonicalizeTemplateComponents,
+  deriveTemplateDefaults,
 } from '../../models/Template';
 import { WhatsAppAccount } from '../../models/WhatsAppAccount';
 import {
@@ -37,6 +39,7 @@ export interface SyncTemplatesResult {
   tenantId: string;
   wabaId: string;
   syncedCount: number;
+  synced: number;
   templates: Array<{
     id: string;
     providerTemplateId?: string;
@@ -267,14 +270,16 @@ export class TemplateSyncService {
         status,
         providerTemplateId: tpl.id,
         wabaId,
-        components: (tpl.components || []).map((c: any) => ({
-          type: c.type,
-          format: c.format,
-          text: c.text,
-          buttons: c.buttons,
-          cards: c.cards,
-          example: c.example,
-        })),
+        components: canonicalizeTemplateComponents(
+          (tpl.components || []).map((c: any) => ({
+            type: c.type,
+            format: c.format,
+            text: c.text,
+            buttons: c.buttons,
+            cards: c.cards,
+            example: c.example,
+          }))
+        ),
         variableCount,
         lastSyncedAt: now,
       };
@@ -312,7 +317,6 @@ export class TemplateSyncService {
         $set: updateData,
         $setOnInsert: {
           tenantId: tenantObjectId,
-          wabaId,
           name: tpl.name,
           language: tpl.language || 'en_US',
           requestedCategory: category,
@@ -328,6 +332,19 @@ export class TemplateSyncService {
         upsert: true,
         returnDocument: 'after',
       });
+
+      // Preserve existing defaults, but synthesize initial defaults from Meta examples if not set
+      if (!upserted.defaults || Object.keys(upserted.defaults).length === 0) {
+        const derived = deriveTemplateDefaults(upserted);
+        if (
+          (derived.variables && Object.keys(derived.variables).length > 0) ||
+          derived.headerMedia ||
+          (derived.carouselCards && derived.carouselCards.length > 0)
+        ) {
+          upserted.defaults = derived;
+          await upserted.save();
+        }
+      }
 
       syncedTemplatesSummary.push({
         id: upserted._id.toString(),
@@ -376,6 +393,7 @@ export class TemplateSyncService {
       tenantId: String(tenantObjectId),
       wabaId,
       syncedCount: syncedTemplatesSummary.length,
+      synced: syncedTemplatesSummary.length,
       templates: syncedTemplatesSummary,
     };
   }
@@ -488,11 +506,11 @@ export class TemplateSyncService {
       status,
       lastSyncedAt: now,
       wabaId,
+      category: category || 'UTILITY',
     };
     const $unset: Record<string, number> = {};
 
     if (category) {
-      updateData.category = category;
       updateData.providerCategory = value.message_template_category;
     }
     if (providerTemplateId) {
@@ -526,10 +544,8 @@ export class TemplateSyncService {
       $set: updateData,
       $setOnInsert: {
         tenantId,
-        wabaId,
         name: name || `template_${providerTemplateId}`,
         language,
-        category: category || 'UTILITY',
         components: [],
         variableCount: 0,
         createdAt: now,

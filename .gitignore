@@ -1,9 +1,27 @@
 # Root gitignore
+node_modules
 node_modules/
+node_modules.nosync
+node_modules.nosync/
+*.nosync/
 dist/
+build/
+coverage/
+logs/
+*.log
+tmp/
+.archify/
 .DS_Store
 
 # Environment files & secrets
 .env
 .env.*
 !.env.example
+
+# Migration artifacts & dry-run outputs
+*.archive
+*.archive.gz
+tmp_test_migration_manifest.json
+migration_manifest*.json
+oxiro_dryrun/
+oxiro-antigravity-setup.zip

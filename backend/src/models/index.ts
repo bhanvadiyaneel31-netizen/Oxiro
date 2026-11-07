@@ -25,3 +25,5 @@ export * from './Invoice';
 export * from './UpgradeInquiry';
 export * from './OutboundIdempotencyLedger';
 export * from './InteractiveExperience';
+export * from './TemplateMediaAsset';
+

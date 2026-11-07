@@ -20,6 +20,8 @@ export interface IMessageMedia {
   mimeType?: string;
   filename?: string;
   sha256?: string;
+  uploadedAt?: Date;
+  uploadProvenance?: 'OXIRIO_OUTBOUND_UPLOAD' | 'INBOUND_CUSTOMER_MEDIA';
 }
 
 export interface IMessageLocation {
@@ -39,6 +41,10 @@ export interface IMessageTemplateInfo {
     id?: string;
   };
   carouselCards?: any[];
+  limitedTimeOffer?: {
+    expirationTimeMs?: number;
+  };
+  buttons?: any[];
 }
 
 export interface IMessageInteractiveInfo {
@@ -111,6 +117,8 @@ const MessageMediaSchema = new Schema<IMessageMedia>(
     mimeType: { type: String, trim: true },
     filename: { type: String, trim: true },
     sha256: { type: String, trim: true },
+    uploadedAt: { type: Date },
+    uploadProvenance: { type: String, trim: true },
   },
   { _id: false }
 );
@@ -137,6 +145,14 @@ const MessageTemplateSchema = new Schema<IMessageTemplateInfo>(
     },
     carouselCards: {
       type: Schema.Types.Mixed,
+      default: undefined,
+    },
+    limitedTimeOffer: {
+      type: Schema.Types.Mixed,
+      default: undefined,
+    },
+    buttons: {
+      type: [Schema.Types.Mixed],
       default: undefined,
     },
   },

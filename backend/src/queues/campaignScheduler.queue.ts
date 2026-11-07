@@ -104,17 +104,27 @@ export async function removeCampaignScheduleJob(jobId: string): Promise<boolean>
 }
 
 /**
- * Gracefully shuts down the Campaign Scheduler Queue connection.
+ * Gracefully shuts down the Campaign Scheduler Queue connection with a bounded timeout.
  */
-export async function closeCampaignSchedulerQueue(): Promise<void> {
+export async function closeCampaignSchedulerQueue(timeoutMs: number = 1500): Promise<void> {
   if (schedulerQueue) {
+    const queue = schedulerQueue;
+    schedulerQueue = null;
     try {
-      await schedulerQueue.close();
-      logger.info('🛑 [CampaignSchedulerQueue] Closed successfully');
+      let timer: NodeJS.Timeout | null = null;
+      const timeoutPromise = new Promise<void>((resolve) => {
+        timer = setTimeout(() => {
+          logger.warn(`⚠️ [CampaignSchedulerQueue] Close timed out after ${timeoutMs}ms`);
+          resolve();
+        }, timeoutMs);
+      });
+      const closePromise = queue.close().then(() => {
+        if (timer) clearTimeout(timer);
+        logger.info('🛑 [CampaignSchedulerQueue] Closed successfully');
+      });
+      await Promise.race([closePromise, timeoutPromise]);
     } catch (err) {
       logger.error('❌ [CampaignSchedulerQueue] Error closing queue:', err);
-    } finally {
-      schedulerQueue = null;
     }
   }
 }

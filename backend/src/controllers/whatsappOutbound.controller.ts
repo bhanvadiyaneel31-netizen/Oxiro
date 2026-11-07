@@ -37,7 +37,6 @@ function handleEligibilityError(res: Response, error: OutboundEligibilityError, 
 function extractOutboundTenantId(req: Request): string {
   const authTenantId = (req as any).tenantId;
   if (authTenantId) return authTenantId.toString();
-  if (req.body?.tenantId) return String(req.body.tenantId);
   return '';
 }
 
@@ -48,6 +47,14 @@ function extractOutboundTenantId(req: Request): string {
 export const sendTextMessage = async (req: Request, res: Response): Promise<void> => {
   try {
     const tenantId = extractOutboundTenantId(req);
+    if (!tenantId) {
+      res.status(401).json({
+        success: false,
+        error: 'Authentication required: verified tenantId required on request context',
+      });
+      return;
+    }
+
     const {
       whatsappNumberId,
       to,
@@ -57,10 +64,10 @@ export const sendTextMessage = async (req: Request, res: Response): Promise<void
       rateLimitOptions,
     } = req.body;
 
-    if (!tenantId || !whatsappNumberId || !to || !message) {
+    if (!whatsappNumberId || !to || !message) {
       res.status(400).json({
         success: false,
-        error: 'Missing required fields. Required: tenantId, whatsappNumberId, to, message',
+        error: 'Missing required fields. Required: whatsappNumberId, to, message',
       });
       return;
     }
@@ -134,6 +141,13 @@ export const sendTextMessage = async (req: Request, res: Response): Promise<void
 export const sendImage = async (req: Request, res: Response): Promise<void> => {
   try {
     const tenantId = extractOutboundTenantId(req);
+    if (!tenantId) {
+      res.status(401).json({
+        success: false,
+        error: 'Authentication required: verified tenantId required on request context',
+      });
+      return;
+    }
     const {
       whatsappNumberId,
       to,
@@ -150,10 +164,10 @@ export const sendImage = async (req: Request, res: Response): Promise<void> => {
     const resolvedMediaUrl = mediaUrl || link || url;
     const resolvedMediaId = mediaId || id;
 
-    if (!tenantId || !whatsappNumberId || !to || (!resolvedMediaUrl && !resolvedMediaId)) {
+    if (!whatsappNumberId || !to || (!resolvedMediaUrl && !resolvedMediaId)) {
       res.status(400).json({
         success: false,
-        error: 'Missing required fields. Required: tenantId, whatsappNumberId, to, and either mediaUrl or mediaId',
+        error: 'Missing required fields. Required: whatsappNumberId, to, and either mediaUrl or mediaId',
       });
       return;
     }
@@ -231,6 +245,13 @@ export const sendImage = async (req: Request, res: Response): Promise<void> => {
 export const sendVideo = async (req: Request, res: Response): Promise<void> => {
   try {
     const tenantId = extractOutboundTenantId(req);
+    if (!tenantId) {
+      res.status(401).json({
+        success: false,
+        error: 'Authentication required: verified tenantId required on request context',
+      });
+      return;
+    }
     const {
       whatsappNumberId,
       to,
@@ -247,10 +268,10 @@ export const sendVideo = async (req: Request, res: Response): Promise<void> => {
     const resolvedMediaUrl = mediaUrl || link || url;
     const resolvedMediaId = mediaId || id;
 
-    if (!tenantId || !whatsappNumberId || !to || (!resolvedMediaUrl && !resolvedMediaId)) {
+    if (!whatsappNumberId || !to || (!resolvedMediaUrl && !resolvedMediaId)) {
       res.status(400).json({
         success: false,
-        error: 'Missing required fields. Required: tenantId, whatsappNumberId, to, and either mediaUrl or mediaId',
+        error: 'Missing required fields. Required: whatsappNumberId, to, and either mediaUrl or mediaId',
       });
       return;
     }
@@ -328,6 +349,13 @@ export const sendVideo = async (req: Request, res: Response): Promise<void> => {
 export const sendAudio = async (req: Request, res: Response): Promise<void> => {
   try {
     const tenantId = extractOutboundTenantId(req);
+    if (!tenantId) {
+      res.status(401).json({
+        success: false,
+        error: 'Authentication required: verified tenantId required on request context',
+      });
+      return;
+    }
     const {
       whatsappNumberId,
       to,
@@ -343,10 +371,10 @@ export const sendAudio = async (req: Request, res: Response): Promise<void> => {
     const resolvedMediaUrl = mediaUrl || link || url;
     const resolvedMediaId = mediaId || id;
 
-    if (!tenantId || !whatsappNumberId || !to || (!resolvedMediaUrl && !resolvedMediaId)) {
+    if (!whatsappNumberId || !to || (!resolvedMediaUrl && !resolvedMediaId)) {
       res.status(400).json({
         success: false,
-        error: 'Missing required fields. Required: tenantId, whatsappNumberId, to, and either mediaUrl or mediaId',
+        error: 'Missing required fields. Required: whatsappNumberId, to, and either mediaUrl or mediaId',
       });
       return;
     }
@@ -422,6 +450,13 @@ export const sendAudio = async (req: Request, res: Response): Promise<void> => {
 export const sendDocument = async (req: Request, res: Response): Promise<void> => {
   try {
     const tenantId = extractOutboundTenantId(req);
+    if (!tenantId) {
+      res.status(401).json({
+        success: false,
+        error: 'Authentication required: verified tenantId required on request context',
+      });
+      return;
+    }
     const {
       whatsappNumberId,
       to,
@@ -439,10 +474,10 @@ export const sendDocument = async (req: Request, res: Response): Promise<void> =
     const resolvedMediaUrl = mediaUrl || link || url;
     const resolvedMediaId = mediaId || id;
 
-    if (!tenantId || !whatsappNumberId || !to || (!resolvedMediaUrl && !resolvedMediaId)) {
+    if (!whatsappNumberId || !to || (!resolvedMediaUrl && !resolvedMediaId)) {
       res.status(400).json({
         success: false,
-        error: 'Missing required fields. Required: tenantId, whatsappNumberId, to, and either mediaUrl or mediaId',
+        error: 'Missing required fields. Required: whatsappNumberId, to, and either mediaUrl or mediaId',
       });
       return;
     }
@@ -522,6 +557,13 @@ export const sendDocument = async (req: Request, res: Response): Promise<void> =
 export const sendTemplateMessage = async (req: Request, res: Response): Promise<void> => {
   try {
     const tenantId = extractOutboundTenantId(req);
+    if (!tenantId) {
+      res.status(401).json({
+        success: false,
+        error: 'Authentication required: verified tenantId required on request context',
+      });
+      return;
+    }
     const {
       whatsappNumberId,
       to,
@@ -534,10 +576,10 @@ export const sendTemplateMessage = async (req: Request, res: Response): Promise<
       rateLimitOptions,
     } = req.body;
 
-    if (!tenantId || !whatsappNumberId || !to || (!templateId && !templateName)) {
+    if (!whatsappNumberId || !to || (!templateId && !templateName)) {
       res.status(400).json({
         success: false,
-        error: 'Missing required fields. Required: tenantId, whatsappNumberId, to, and either templateId or templateName',
+        error: 'Missing required fields. Required: whatsappNumberId, to, and either templateId or templateName',
       });
       return;
     }

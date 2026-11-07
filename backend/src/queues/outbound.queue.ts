@@ -38,6 +38,10 @@ export interface OutboundJobPayload {
     templateName?: string;
     language?: string;
     parameters?: string[];
+    headerImage?: { mediaUrl?: string; mediaId?: string; link?: string; id?: string };
+    headerVideo?: { mediaUrl?: string; mediaId?: string; link?: string; id?: string };
+    headerDocument?: { mediaUrl?: string; mediaId?: string; link?: string; id?: string; filename?: string };
+    carouselCards?: any[];
   };
 }
 
@@ -85,17 +89,27 @@ export function getOutboundQueue(): Queue<OutboundJobPayload> {
 }
 
 /**
- * Gracefully shuts down the Outbound Queue connection.
+ * Gracefully shuts down the Outbound Queue connection with a bounded timeout.
  */
-export async function closeOutboundQueue(): Promise<void> {
+export async function closeOutboundQueue(timeoutMs: number = 1500): Promise<void> {
   if (outboundQueue) {
+    const queue = outboundQueue;
+    outboundQueue = null;
     try {
-      await outboundQueue.close();
-      logger.info('🛑 [OutboundQueue] Closed successfully');
+      let timer: NodeJS.Timeout | null = null;
+      const timeoutPromise = new Promise<void>((resolve) => {
+        timer = setTimeout(() => {
+          logger.warn(`⚠️ [OutboundQueue] Close timed out after ${timeoutMs}ms`);
+          resolve();
+        }, timeoutMs);
+      });
+      const closePromise = queue.close().then(() => {
+        if (timer) clearTimeout(timer);
+        logger.info('🛑 [OutboundQueue] Closed successfully');
+      });
+      await Promise.race([closePromise, timeoutPromise]);
     } catch (err) {
       logger.error('❌ [OutboundQueue] Error closing queue:', err);
-    } finally {
-      outboundQueue = null;
     }
   }
 }

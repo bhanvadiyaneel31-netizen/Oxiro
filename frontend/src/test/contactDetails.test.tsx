@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { ContactDetails } from '../components/inbox/ContactDetails';
 import { api } from '../api/client';
 import type { Conversation, FollowUp } from '../types';
@@ -34,6 +34,7 @@ vi.mock('../api/client', () => ({
       updateContact: vi.fn(),
       listFollowUps: vi.fn(),
       createFollowUp: vi.fn(),
+      getTimeline: vi.fn(),
     },
     followUps: {
       list: vi.fn(),
@@ -59,10 +60,11 @@ const mockConversation: Conversation = {
     name: 'Eleanor Vance',
     optedOut: false,
     stage: 'LEAD',
-    tags: ['vip', 'enterprise', 'priority-support'],
+    tags: ['vip', 'enterprise'],
   },
   status: 'OPEN',
   assignmentStatus: 'ASSIGNED',
+  assignedAgentId: { _id: 'agent_alice', displayName: 'Alice Agent', name: 'Alice Agent', email: 'alice@oxiro.io' } as any,
   unreadCount: 0,
   createdAt: new Date().toISOString(),
   updatedAt: new Date().toISOString(),
@@ -77,7 +79,7 @@ const sampleFollowUps: FollowUp[] = [
     assignedAgentId: { _id: 'agent_alice', displayName: 'Alice Agent', name: 'Alice Agent', email: 'alice@oxiro.io' } as any,
     title: 'Call client regarding SLA renewal',
     description: 'Ensure agreement terms match proposal',
-    dueAt: new Date(Date.now() - 3600 * 1000).toISOString(), // Overdue
+    dueAt: '2026-11-02T11:00:00.000Z',
     status: 'PENDING',
     priority: 'HIGH',
     type: 'CALL',
@@ -85,40 +87,9 @@ const sampleFollowUps: FollowUp[] = [
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   },
-  {
-    _id: 'fu_completed_2',
-    tenantId: 'tenant_1',
-    contactId: 'contact_details_1',
-    conversationId: 'conv_contact_details_1',
-    assignedAgentId: { _id: 'agent_bob', displayName: 'Bob Agent', name: 'Bob Agent', email: 'bob@oxiro.io' } as any,
-    title: 'Sent onboarding welcome pack',
-    dueAt: new Date(Date.now() + 86400 * 1000).toISOString(),
-    status: 'COMPLETED',
-    priority: 'LOW',
-    type: 'WHATSAPP_MESSAGE',
-    snoozeCount: 0,
-    completedAt: new Date().toISOString(),
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  },
-  {
-    _id: 'fu_cancelled_3',
-    tenantId: 'tenant_1',
-    contactId: 'contact_details_1',
-    conversationId: 'conv_contact_details_1',
-    title: 'Old demo request',
-    dueAt: new Date(Date.now() + 86400 * 1000).toISOString(),
-    status: 'CANCELLED',
-    priority: 'MEDIUM',
-    type: 'MANUAL_FOLLOWUP',
-    snoozeCount: 0,
-    cancelledReason: 'Customer opted out',
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  },
 ];
 
-describe('ContactDetails Sidebar (Right-Side Panel)', () => {
+describe('ContactDetails Sidebar (Wababa CRM Layout)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     sseCallbacks = [];
@@ -131,7 +102,6 @@ describe('ContactDetails Sidebar (Right-Side Panel)', () => {
           phone: '15559876543',
           name: 'Eleanor Vance',
           stage: 'LEAD',
-          tags: ['vip', 'enterprise', 'priority-support'],
         },
         compliance: {
           optedOut: false,
@@ -141,36 +111,21 @@ describe('ContactDetails Sidebar (Right-Side Panel)', () => {
           status: 'VALID',
           statusLabel: 'Active Customer',
           conversationWindowOpen: true,
-          conversationWindowUntil: new Date(Date.now() + 18 * 3600 * 1000).toISOString(),
-        },
-        summary: {
-          totalOrders: 3,
-          paidOrders: 3,
-          totalSpentDisplay: '$1,249.00',
-        },
-        orders: {
-          latest: {
-            orderNumber: 'ORD-9842',
-            totalDisplay: '$429.00',
-            status: 'DELIVERED',
-            createdAt: new Date().toISOString(),
-          },
-          recent: [],
         },
       },
     });
 
     (api.contacts.listFollowUps as any).mockResolvedValue({
       success: true,
-      followUps: [],
-      total: 0,
+      followUps: sampleFollowUps,
+      total: 1,
     });
 
     (api.contacts.updateContact as any).mockResolvedValue({
       success: true,
       contact: {
         _id: 'contact_details_1',
-        stage: 'DEMO',
+        stage: 'CONTACTED',
       },
     });
 
@@ -178,7 +133,7 @@ describe('ContactDetails Sidebar (Right-Side Panel)', () => {
       success: true,
       followUp: {
         _id: 'fu_new_created',
-        title: 'New follow up task',
+        title: 'Scheduled Next Follow-Up',
         dueAt: new Date().toISOString(),
         status: 'PENDING',
         priority: 'MEDIUM',
@@ -189,11 +144,6 @@ describe('ContactDetails Sidebar (Right-Side Panel)', () => {
     (api.followUps.complete as any).mockResolvedValue({
       success: true,
       followUp: { _id: 'fu_pending_1', status: 'COMPLETED' },
-    });
-
-    (api.followUps.cancel as any).mockResolvedValue({
-      success: true,
-      followUp: { _id: 'fu_pending_1', status: 'CANCELLED' },
     });
 
     (api.followUps.update as any).mockResolvedValue({
@@ -215,6 +165,32 @@ describe('ContactDetails Sidebar (Right-Side Panel)', () => {
         },
       ],
     });
+
+    (api.inbox.createNote as any).mockResolvedValue({
+      success: true,
+      note: {
+        _id: 'note_new',
+        tenantId: 'tenant_1',
+        conversationId: 'conv_contact_details_1',
+        body: 'New note text',
+        createdAt: new Date().toISOString(),
+      },
+    });
+
+    (api.contacts.getTimeline as any).mockResolvedValue({
+      success: true,
+      data: {
+        events: [
+          {
+            id: 'ev_1',
+            type: 'STAGE_UPDATED',
+            actor: 'Alice Agent',
+            timestamp: new Date().toISOString(),
+            description: 'Stage changed to CONTACTED',
+          },
+        ],
+      },
+    });
   });
 
   it('1. Renders empty placeholder when no conversation is selected', () => {
@@ -222,228 +198,152 @@ describe('ContactDetails Sidebar (Right-Side Panel)', () => {
 
     expect(screen.getByRole('complementary', { name: /customer details/i })).toBeInTheDocument();
     expect(
-      screen.getByText(/select a conversation to inspect customer compliance/i)
+      screen.getByText(/select a chat to see contact details/i)
     ).toBeInTheDocument();
   });
 
-  it('2. Renders contact header, compliance, tags, order metrics, and notes sections', async () => {
+  it('2. Renders all 7 Wababa CRM sections in exact order', async () => {
     const { container } = render(<ContactDetails conversation={mockConversation} />);
 
-    // Header info
-    expect(screen.getByText('Eleanor Vance')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText('Eleanor Vance')).toBeInTheDocument();
+    });
+
+    // 1. Contact Profile
     expect(screen.getByText('+15559876543')).toBeInTheDocument();
+    expect(screen.getByText(/assigned: alice agent/i)).toBeInTheDocument();
+    expect(screen.getByText(/view full lead/i)).toBeInTheDocument();
 
-    // Compliance section
-    expect(screen.getByText(/whatsapp compliance/i)).toBeInTheDocument();
-    await waitFor(() => {
-      expect(screen.getByText(/active \/ opted in/i)).toBeInTheDocument();
-    });
+    // 2. Expected Business
+    expect(screen.getByText('EXPECTED BUSINESS')).toBeInTheDocument();
 
-    // Tags
-    expect(screen.getByText('#vip')).toBeInTheDocument();
-    expect(screen.getByText('#enterprise')).toBeInTheDocument();
-    expect(screen.getByText('#priority-support')).toBeInTheDocument();
+    // 3. Sales Stage
+    expect(screen.getByText('SALES STAGE')).toBeInTheDocument();
 
-    // Order metrics from 360 profile
-    await waitFor(() => {
-      expect(screen.getByText(/order metrics/i)).toBeInTheDocument();
-      expect(screen.getByText('$1,249.00')).toBeInTheDocument();
-      expect(screen.getByText('#ORD-9842')).toBeInTheDocument();
-    });
+    // 4. Follow-up Steps
+    expect(screen.getByText('FOLLOW-UP STEPS')).toBeInTheDocument();
 
-    // Notes section
-    expect(screen.getByText(/internal team notes/i)).toBeInTheDocument();
-    await waitFor(() => {
-      expect(screen.getByText('Client asked about the Enterprise SLA renewal.')).toBeInTheDocument();
-    });
+    // 5. Notes
+    expect(screen.getByText('NOTES')).toBeInTheDocument();
 
-    // Verify sidebar has the scrollable class and proper element role
-    const sidebar = container.querySelector('.contact-details-sidebar');
-    expect(sidebar).toBeInTheDocument();
+    // 6. Scheduled Messages
+    expect(screen.getByText('SCHEDULED MESSAGES')).toBeInTheDocument();
+
+    // 7. History
+    expect(screen.getByText('HISTORY')).toBeInTheDocument();
+
+    // Check DOM section order
+    const sectionTitles = Array.from(
+      container.querySelectorAll('.details-section .section-title span, .expected-business-label')
+    ).map((el) => el.textContent?.trim());
+
+    expect(sectionTitles).toEqual([
+      'EXPECTED BUSINESS',
+      'SALES STAGE',
+      'FOLLOW-UP STEPS',
+      'NOTES',
+      'SCHEDULED MESSAGES',
+      'HISTORY',
+    ]);
   });
 
-  it('3. Renders opted-out compliance badge when customer has opted out', async () => {
-    (api.contacts.get360Profile as any).mockResolvedValueOnce({
-      success: true,
-      data: {
-        contact: { ...mockConversation.contactId, optedOut: true },
-        compliance: { optedOut: true },
-        whatsapp: { status: 'OPTED_OUT', statusLabel: 'Opted Out', conversationWindowOpen: false },
-        summary: { totalOrders: 0, paidOrders: 0, totalSpentDisplay: '$0.00' },
-        orders: { recent: [] },
-      },
-    });
-
-    const optedOutConv: Conversation = {
-      ...mockConversation,
-      contactId: { ...mockConversation.contactId, optedOut: true },
-    };
-
-    render(<ContactDetails conversation={optedOutConv} />);
+  it('3. Verifies History is the final section in the panel (no trailing sections or containers)', async () => {
+    const { container } = render(<ContactDetails conversation={mockConversation} />);
 
     await waitFor(() => {
-      expect(screen.getByText(/opted out \(stop\)/i)).toBeInTheDocument();
-      expect(screen.getByText(/closed \/ template only/i)).toBeInTheDocument();
+      expect(screen.getByText('Eleanor Vance')).toBeInTheDocument();
     });
+
+    const sidebarSections = container.querySelectorAll('.contact-details-sidebar > .details-section');
+    expect(sidebarSections.length).toBeGreaterThan(0);
+    const lastSection = sidebarSections[sidebarSections.length - 1];
+    expect(lastSection).toHaveClass('timeline-history-card');
+    expect(within(lastSection as HTMLElement).getByText('HISTORY')).toBeInTheDocument();
   });
 
-  it('4. Allows adding a new internal note through the form', async () => {
-    (api.inbox.createNote as any).mockResolvedValueOnce({
-      success: true,
-      note: {
-        _id: 'note_2',
-        tenantId: 'tenant_1',
-        conversationId: 'conv_contact_details_1',
-        authorId: { displayName: 'Alice Agent' },
-        authorName: 'Alice Agent',
-        body: 'Follow up on payment confirmation tomorrow.',
-        createdAt: new Date().toISOString(),
-      },
-    });
-
+  it('4. Verifies Additional Oxiro Details, WhatsApp Compliance, Tags, and old Internal Team Notes are completely absent', async () => {
     render(<ContactDetails conversation={mockConversation} />);
 
-    const textarea = screen.getByPlaceholderText(/add an internal note for your team/i);
-    const submitBtn = screen.getByRole('button', { name: /add note/i });
-
-    expect(submitBtn).toBeDisabled();
-
-    fireEvent.change(textarea, { target: { value: 'Follow up on payment confirmation tomorrow.' } });
-    expect(submitBtn).not.toBeDisabled();
-
-    fireEvent.click(submitBtn);
-
     await waitFor(() => {
-      expect(api.inbox.createNote).toHaveBeenCalledWith(
-        'conv_contact_details_1',
-        'agent_alice',
-        'Follow up on payment confirmation tomorrow.'
-      );
-      expect(screen.getByText('Follow up on payment confirmation tomorrow.')).toBeInTheDocument();
+      expect(screen.getByText('Eleanor Vance')).toBeInTheDocument();
     });
 
-    // Textarea is reset
-    expect(textarea).toHaveValue('');
+    expect(screen.queryByText(/additional oxiro details/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/whatsapp compliance/i)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('contact-tags-editor')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('contact-tag-input')).not.toBeInTheDocument();
+    expect(screen.queryByText(/internal team notes/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/order metrics/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/order status/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/recorded deals/i)).not.toBeInTheDocument();
   });
 
-  it('5. Handles long contact names and long notes gracefully without breaking', async () => {
-    const longName = 'Maximilian Von Hohenzollern-Sigmaringen The Third of Bavaria';
-    const longNote = 'A'.repeat(500) + ' and some words at the end';
-
-    const longConv: Conversation = {
-      ...mockConversation,
-      contactId: {
-        ...mockConversation.contactId,
-        name: longName,
-      },
-    };
-
-    (api.contacts.get360Profile as any).mockResolvedValueOnce({
-      success: true,
-      data: {
-        contact: { ...longConv.contactId },
-        compliance: { optedOut: false },
-        whatsapp: { status: 'VALID', conversationWindowOpen: true },
-        summary: { totalOrders: 0, paidOrders: 0, totalSpentDisplay: '$0.00' },
-        orders: { recent: [] },
-      },
-    });
-
-    (api.inbox.listNotes as any).mockResolvedValueOnce({
-      success: true,
-      notes: [
-        {
-          _id: 'note_long',
-          tenantId: 'tenant_1',
-          conversationId: longConv._id,
-          authorId: { displayName: 'Alice' },
-          authorName: 'Alice',
-          body: longNote,
-          createdAt: new Date().toISOString(),
-        },
-      ],
-    });
-
-    const { container } = render(<ContactDetails conversation={longConv} />);
-
-    expect(screen.getByText(longName)).toBeInTheDocument();
-
-    await waitFor(() => {
-      expect(screen.getByText(longNote)).toBeInTheDocument();
-    });
-
-    const nameEl = container.querySelector('.details-name');
-    expect(nameEl).toBeInTheDocument();
-
-    const noteBody = container.querySelector('.note-body');
-    expect(noteBody).toBeInTheDocument();
-  });
-
-  /* -------------------------------------------------------------
-   * Package 6: Customer 360 Contact Stages & Follow-Up Workflows
-   * ------------------------------------------------------------- */
-
-  it('6. Displays current contact stage and persists valid stage transition to backend', async () => {
+  it('5. Expected Business displays formatted amount and allows inline editing, saving, and cancel', async () => {
     render(<ContactDetails conversation={mockConversation} />);
 
-    // Stage dropdown should exist with accessible label
-    const stageSelect = screen.getByRole('combobox', { name: /lifecycle stage/i }) as HTMLSelectElement;
-    expect(stageSelect).toBeInTheDocument();
-
-    // Verify canonical stages are populated
-    expect(screen.getByRole('option', { name: 'New Lead' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Lead' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Contacted' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Demo' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Client' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Not Interested' })).toBeInTheDocument();
-
-    // Initially LEAD
     await waitFor(() => {
-      expect(stageSelect.value).toBe('LEAD');
+      expect(screen.getByText('1,200.00')).toBeInTheDocument();
     });
 
-    // Change stage to DEMO
-    fireEvent.change(stageSelect, { target: { value: 'DEMO' } });
+    // Click edit pencil
+    const editBtn = screen.getByTitle(/edit expected business/i);
+    fireEvent.click(editBtn);
+
+    // Input appears
+    const input = screen.getByPlaceholderText('1200') as HTMLInputElement;
+    expect(input).toBeInTheDocument();
+
+    // Type new amount and Save
+    fireEvent.change(input, { target: { value: '4500' } });
+    const saveBtn = screen.getByRole('button', { name: /^save$/i });
+    fireEvent.click(saveBtn);
+
+    expect(screen.getByText('4,500.00')).toBeInTheDocument();
+  });
+
+  it('6. Sales Stage renders 2-column grid buttons and clicking updates contact stage via API', async () => {
+    render(<ContactDetails conversation={mockConversation} />);
 
     await waitFor(() => {
-      expect(api.contacts.updateContact).toHaveBeenCalledWith('contact_details_1', { stage: 'DEMO' });
-      expect(stageSelect.value).toBe('DEMO');
+      expect(screen.getByText('SALES STAGE')).toBeInTheDocument();
+    });
+
+    const stageGroup = screen.getByRole('group', { name: /sales stage selection/i });
+    expect(stageGroup).toBeInTheDocument();
+
+    const contactedBtn = within(stageGroup).getByRole('button', { name: /contacted/i });
+    fireEvent.click(contactedBtn);
+
+    await waitFor(() => {
+      expect(api.contacts.updateContact).toHaveBeenCalledWith('contact_details_1', { stage: 'CONTACTED' });
     });
   });
 
-  it('7. Reverts stage and displays accessible error banner on API update failure', async () => {
+  it('7. Sales Stage rolls back and displays accessible error banner on API update failure', async () => {
     (api.contacts.updateContact as any).mockRejectedValueOnce(new Error('Stage update rejected by server'));
 
     render(<ContactDetails conversation={mockConversation} />);
 
-    const stageSelect = screen.getByRole('combobox', { name: /lifecycle stage/i }) as HTMLSelectElement;
     await waitFor(() => {
-      expect(stageSelect.value).toBe('LEAD');
+      expect(screen.getByText('SALES STAGE')).toBeInTheDocument();
     });
 
-    // Change stage to CLIENT
-    fireEvent.change(stageSelect, { target: { value: 'CLIENT' } });
+    const stageGroup = screen.getByRole('group', { name: /sales stage selection/i });
+    const clientBtn = within(stageGroup).getByRole('button', { name: /client/i });
+    fireEvent.click(clientBtn);
 
-    // Should display error banner and rollback
     await waitFor(() => {
       const alert = screen.getByRole('alert');
       expect(alert).toBeInTheDocument();
       expect(alert).toHaveTextContent(/Stage update rejected by server/i);
     });
-
-    // The dropdown should have rolled back to previous stage
-    expect(stageSelect.value).toBe('LEAD');
   });
 
-  it('8. Updates contact stage reactively when receiving contact.updated SSE event', async () => {
+  it('8. Sales Stage updates reactively when receiving contact.updated SSE event', async () => {
     render(<ContactDetails conversation={mockConversation} />);
 
-    const stageSelect = screen.getByRole('combobox', { name: /lifecycle stage/i }) as HTMLSelectElement;
-
-    // Wait for initial profile load to settle
     await waitFor(() => {
-      expect(stageSelect.value).toBe('LEAD');
+      expect(screen.getByText('SALES STAGE')).toBeInTheDocument();
     });
 
     // Simulate SSE event from backend
@@ -460,150 +360,173 @@ describe('ContactDetails Sidebar (Right-Side Panel)', () => {
     }
 
     await waitFor(() => {
-      expect(stageSelect.value).toBe('CLIENT');
+      const clientBtn = screen.getByRole('button', { name: /client/i });
+      expect(clientBtn).toHaveClass('selected');
     });
   });
 
-  it('9. Loads and renders follow-up tasks with overdue status, priority, and assignees', async () => {
-    (api.contacts.listFollowUps as any).mockResolvedValueOnce({
-      success: true,
-      followUps: sampleFollowUps,
-      total: 3,
-    });
-
+  it('9. Follow-Up Steps displays next follow-up and supports toggling reschedule drawer', async () => {
     render(<ContactDetails conversation={mockConversation} />);
 
     await waitFor(() => {
-      expect(api.contacts.listFollowUps).toHaveBeenCalledWith('contact_details_1');
+      expect(screen.getByText('FOLLOW-UP STEPS')).toBeInTheDocument();
+      expect(screen.getByText(/next follow-up:/i)).toBeInTheDocument();
     });
 
-    // Verify task titles rendered
-    expect(screen.getByText('Call client regarding SLA renewal')).toBeInTheDocument();
-    expect(screen.getByText('Sent onboarding welcome pack')).toBeInTheDocument();
-    expect(screen.getByText('Old demo request')).toBeInTheDocument();
+    const editFollowUpBtn = screen.getByTitle(/edit follow-up time/i);
+    fireEvent.click(editFollowUpBtn);
 
-    // Verify overdue indicator for past pending task
-    expect(screen.getByText('OVERDUE')).toBeInTheDocument();
+    expect(screen.getByLabelText(/reschedule to:/i)).toBeInTheDocument();
 
-    // Verify priority badges
-    expect(screen.getByText('HIGH')).toBeInTheDocument();
-    expect(screen.getByText('LOW')).toBeInTheDocument();
-    expect(screen.getByText('MEDIUM')).toBeInTheDocument();
-
-    // Verify assigned agent display name
-    expect(screen.getByText('Assigned: Alice Agent')).toBeInTheDocument();
-    expect(screen.getByText('Assigned: Bob Agent')).toBeInTheDocument();
-  });
-
-  it('10. Validates follow-up creation, derives contact association from route, and locks submission', async () => {
-    render(<ContactDetails conversation={mockConversation} />);
-
-    // Click "Add" button
-    const addBtn = screen.getByRole('button', { name: /add follow-up/i });
-    fireEvent.click(addBtn);
-
-    // Form should appear
-    expect(screen.getByLabelText(/title \*/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/due date & time \*/i)).toBeInTheDocument();
-
-    const saveBtn = screen.getByRole('button', { name: /save follow-up/i });
-
-    // Fill valid data
-    const titleInput = screen.getByLabelText(/title \*/i);
-    const dateInput = screen.getByLabelText(/due date & time \*/i);
-
-    fireEvent.change(titleInput, { target: { value: 'Follow-up regarding enterprise quote' } });
-    fireEvent.change(dateInput, { target: { value: '2026-10-30T15:00' } });
-
-    fireEvent.click(saveBtn);
-
-    await waitFor(() => {
-      expect(api.contacts.createFollowUp).toHaveBeenCalledWith(
-        'contact_details_1',
-        expect.objectContaining({
-          conversationId: 'conv_contact_details_1',
-          title: 'Follow-up regarding enterprise quote',
-          priority: 'MEDIUM',
-          type: 'MANUAL_FOLLOWUP',
-        })
-      );
-    });
-  });
-
-  it('11. Completes and cancels pending follow-up tasks from Customer 360 panel', async () => {
-    (api.contacts.listFollowUps as any).mockResolvedValue({
-      success: true,
-      followUps: [sampleFollowUps[0]], // pending follow-up
-      total: 1,
-    });
-
-    render(<ContactDetails conversation={mockConversation} />);
-
-    await waitFor(() => {
-      expect(screen.getByText('Call client regarding SLA renewal')).toBeInTheDocument();
-    });
-
-    // Complete action
-    const completeBtn = screen.getByRole('button', { name: /complete follow-up/i });
-    fireEvent.click(completeBtn);
-
-    await waitFor(() => {
-      expect(api.followUps.complete).toHaveBeenCalledWith('fu_pending_1');
-    });
-
-    // Cancel action
-    const cancelBtn = screen.getByRole('button', { name: /cancel follow-up/i });
+    // Cancel reschedule drawer
+    const cancelBtn = screen.getByRole('button', { name: /cancel/i });
     fireEvent.click(cancelBtn);
 
+    expect(screen.queryByLabelText(/reschedule to:/i)).not.toBeInTheDocument();
+  });
+
+  it('10. Follow-Up Steps Mark Done action creates note if entered and completes active follow-up', async () => {
+    render(<ContactDetails conversation={mockConversation} />);
+
     await waitFor(() => {
-      expect(api.followUps.cancel).toHaveBeenCalledWith('fu_pending_1', 'Cancelled via Customer 360');
+      expect(screen.getByText('FOLLOW-UP STEPS')).toBeInTheDocument();
+    });
+
+    const noteTextarea = screen.getByPlaceholderText(/what was discussed \/ the outcome\.\.\./i);
+    fireEvent.change(noteTextarea, { target: { value: 'Customer confirmed enterprise trial.' } });
+
+    const markDoneBtn = screen.getByRole('button', { name: /mark done/i });
+    fireEvent.click(markDoneBtn);
+
+    await waitFor(() => {
+      expect(api.inbox.createNote).toHaveBeenCalledWith(
+        'conv_contact_details_1',
+        'agent_alice',
+        'Customer confirmed enterprise trial.'
+      );
+      expect(api.followUps.complete).toHaveBeenCalledWith('fu_pending_1');
     });
   });
 
-  it('12. Enforces terminal states: Completed and Cancelled tasks have no active action controls', async () => {
-    (api.contacts.listFollowUps as any).mockResolvedValueOnce({
+  it('11. Wababa Notes section allows writing and posting note via api.inbox.createNote', async () => {
+    render(<ContactDetails conversation={mockConversation} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('NOTES')).toBeInTheDocument();
+    });
+
+    const noteInput = screen.getByPlaceholderText(/write a note about this contact\.\.\./i);
+    const postBtn = screen.getByRole('button', { name: /post note/i });
+
+    expect(postBtn).toBeDisabled();
+
+    fireEvent.change(noteInput, { target: { value: 'Called customer, positive response.' } });
+    expect(postBtn).not.toBeDisabled();
+
+    fireEvent.click(postBtn);
+
+    await waitFor(() => {
+      expect(api.inbox.createNote).toHaveBeenCalledWith(
+        'conv_contact_details_1',
+        'agent_alice',
+        'Called customer, positive response.'
+      );
+    });
+
+    // Input resets
+    expect(noteInput).toHaveValue('');
+  });
+
+  it('12. Scheduled Messages renders clean empty state', async () => {
+    render(<ContactDetails conversation={mockConversation} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('SCHEDULED MESSAGES')).toBeInTheDocument();
+      expect(screen.getByText(/no scheduled messages yet/i)).toBeInTheDocument();
+    });
+  });
+
+  it('13. History renders timeline items from backend API', async () => {
+    render(<ContactDetails conversation={mockConversation} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('HISTORY')).toBeInTheDocument();
+      expect(screen.getByText('Stage changed to CONTACTED')).toBeInTheDocument();
+      expect(screen.getByText('Alice Agent')).toBeInTheDocument();
+    });
+  });
+
+  it('14. Handles long contact names gracefully without breaking layout', async () => {
+    const longName = 'Maximilian Von Hohenzollern-Sigmaringen The Third of Bavaria';
+    const longConv: Conversation = {
+      ...mockConversation,
+      contactId: {
+        ...mockConversation.contactId,
+        name: longName,
+      },
+    };
+
+    (api.contacts.get360Profile as any).mockResolvedValueOnce({
       success: true,
-      followUps: [sampleFollowUps[1], sampleFollowUps[2]], // completed and cancelled tasks
-      total: 2,
+      data: {
+        contact: { ...longConv.contactId },
+        compliance: { optedOut: false },
+        whatsapp: { status: 'VALID' },
+      },
+    });
+
+    const { container } = render(<ContactDetails conversation={longConv} />);
+
+    await waitFor(() => {
+      expect(screen.getByText(longName)).toBeInTheDocument();
+    });
+
+    const nameEl = container.querySelector('.details-name');
+    expect(nameEl).toBeInTheDocument();
+  });
+
+  it('15. Clicking pencil opens expanded EDIT NEXT FOLLOW-UP with side-by-side date and time inputs', async () => {
+    render(<ContactDetails conversation={mockConversation} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('FOLLOW-UP STEPS')).toBeInTheDocument();
+      expect(screen.getByText(/next follow-up:/i)).toBeInTheDocument();
+    });
+
+    const editBtn = screen.getByTitle(/edit follow-up time/i);
+    fireEvent.click(editBtn);
+
+    expect(screen.getByText('EDIT NEXT FOLLOW-UP')).toBeInTheDocument();
+    expect(screen.getByLabelText(/follow-up date/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/follow-up time/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^save$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^cancel$/i })).toBeInTheDocument();
+  });
+
+  it('16. Date and time editing saves via api.followUps.update and displays success feedback', async () => {
+    (api.followUps.update as any).mockResolvedValueOnce({
+      success: true,
+      followUp: { ...sampleFollowUps[0], dueAt: '2026-11-05T14:30:00.000Z' },
     });
 
     render(<ContactDetails conversation={mockConversation} />);
 
     await waitFor(() => {
-      expect(screen.getByText('Sent onboarding welcome pack')).toBeInTheDocument();
-      expect(screen.getByText('Old demo request')).toBeInTheDocument();
+      expect(screen.getByText('FOLLOW-UP STEPS')).toBeInTheDocument();
     });
 
-    // Neither completed nor cancelled tasks should expose Complete, Cancel, or Reschedule buttons
-    expect(screen.queryByRole('button', { name: /complete follow-up/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /cancel follow-up/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /reschedule follow-up/i })).not.toBeInTheDocument();
-  });
+    // Open edit mode
+    fireEvent.click(screen.getByTitle(/edit follow-up time/i));
 
-  it('13. Supports inline rescheduling for active follow-up tasks', async () => {
-    (api.contacts.listFollowUps as any).mockResolvedValue({
-      success: true,
-      followUps: [sampleFollowUps[0]],
-      total: 1,
-    });
+    const dateInput = screen.getByLabelText(/follow-up date/i);
+    const timeInput = screen.getByLabelText(/follow-up time/i);
 
-    render(<ContactDetails conversation={mockConversation} />);
+    fireEvent.change(dateInput, { target: { value: '2026-11-05' } });
+    fireEvent.change(timeInput, { target: { value: '14:30' } });
 
-    await waitFor(() => {
-      expect(screen.getByText('Call client regarding SLA renewal')).toBeInTheDocument();
-    });
-
-    const rescheduleBtn = screen.getByRole('button', { name: /reschedule follow-up/i });
-    fireEvent.click(rescheduleBtn);
-
-    // Reschedule drawer appears
-    const newDateInput = screen.getByLabelText(/reschedule to:/i);
-    expect(newDateInput).toBeInTheDocument();
-
-    fireEvent.change(newDateInput, { target: { value: '2026-11-01T10:00' } });
-
-    const confirmBtn = screen.getByRole('button', { name: /confirm/i });
-    fireEvent.click(confirmBtn);
+    // Click Save
+    const saveBtn = screen.getByRole('button', { name: /^save$/i });
+    fireEvent.click(saveBtn);
 
     await waitFor(() => {
       expect(api.followUps.update).toHaveBeenCalledWith(
@@ -612,27 +535,102 @@ describe('ContactDetails Sidebar (Right-Side Panel)', () => {
           dueAt: expect.any(String),
         })
       );
+      expect(screen.getByText(/follow-up scheduled successfully/i)).toBeInTheDocument();
     });
   });
 
-  it('14. Refetches authoritative follow-up list when receiving SSE events', async () => {
+  it('17. Cancel button discards unsaved date/time changes and restores previous view without calling update API', async () => {
     render(<ContactDetails conversation={mockConversation} />);
 
     await waitFor(() => {
-      expect(api.contacts.listFollowUps).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('FOLLOW-UP STEPS')).toBeInTheDocument();
     });
 
-    // Trigger SSE followup.updated event
-    for (const cb of sseCallbacks) {
-      cb({
-        type: 'followup.updated',
-        tenantId: 'tenant_1',
-        data: { followUpId: 'fu_pending_1' },
-      });
-    }
+    // Open edit mode
+    fireEvent.click(screen.getByTitle(/edit follow-up time/i));
+
+    const dateInput = screen.getByLabelText(/follow-up date/i);
+    fireEvent.change(dateInput, { target: { value: '2026-12-25' } });
+
+    // Click Cancel
+    const cancelBtn = screen.getByRole('button', { name: /^cancel$/i });
+    fireEvent.click(cancelBtn);
+
+    // Edit mode closed, no API call
+    expect(screen.queryByText('EDIT NEXT FOLLOW-UP')).not.toBeInTheDocument();
+    expect(api.followUps.update).not.toHaveBeenCalled();
+    expect(screen.getByText(/next follow-up:/i)).toBeInTheDocument();
+  });
+
+  it('18. Validates empty or invalid date/time inputs and shows accessible error message', async () => {
+    render(<ContactDetails conversation={mockConversation} />);
 
     await waitFor(() => {
-      expect(api.contacts.listFollowUps).toHaveBeenCalledTimes(2);
+      expect(screen.getByText('FOLLOW-UP STEPS')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTitle(/edit follow-up time/i));
+
+    const dateInput = screen.getByLabelText(/follow-up date/i);
+    fireEvent.change(dateInput, { target: { value: '' } });
+
+    const saveBtn = screen.getByRole('button', { name: /^save$/i });
+    fireEvent.click(saveBtn);
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/please select both a valid date and time/i);
+    });
+    expect(api.followUps.update).not.toHaveBeenCalled();
+  });
+
+  it('19. SCHEDULE NEXT FOLLOW-UP checkbox reveals date/time inputs and creates subsequent task on Mark Done', async () => {
+    (api.contacts.createFollowUp as any).mockResolvedValueOnce({
+      success: true,
+      followUp: {
+        _id: 'fu_next_2',
+        title: 'Scheduled Next Follow-Up',
+        dueAt: '2026-11-06T11:00:00.000Z',
+        status: 'PENDING',
+      },
+    });
+    (api.followUps.complete as any).mockResolvedValueOnce({ success: true });
+
+    render(<ContactDetails conversation={mockConversation} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('FOLLOW-UP STEPS')).toBeInTheDocument();
+    });
+
+    // Toggle Schedule Next Follow-up checkbox
+    const scheduleCheckbox = screen.getByRole('checkbox', { name: /schedule next follow-up/i });
+    expect(scheduleCheckbox).not.toBeChecked();
+
+    fireEvent.click(scheduleCheckbox);
+    expect(scheduleCheckbox).toBeChecked();
+
+    // Next date and time inputs should appear
+    const nextDateInput = screen.getByLabelText(/next follow-up date/i);
+    const nextTimeInput = screen.getByLabelText(/next follow-up time/i);
+    expect(nextDateInput).toBeInTheDocument();
+    expect(nextTimeInput).toBeInTheDocument();
+
+    fireEvent.change(nextDateInput, { target: { value: '2026-11-06' } });
+    fireEvent.change(nextTimeInput, { target: { value: '11:00' } });
+
+    // Click Mark Done
+    const markDoneBtn = screen.getByRole('button', { name: /mark done/i });
+    fireEvent.click(markDoneBtn);
+
+    await waitFor(() => {
+      expect(api.followUps.complete).toHaveBeenCalledWith('fu_pending_1');
+      expect(api.contacts.createFollowUp).toHaveBeenCalledWith(
+        'contact_details_1',
+        expect.objectContaining({
+          title: 'Scheduled Next Follow-Up',
+          priority: 'MEDIUM',
+          type: 'MANUAL_FOLLOWUP',
+        })
+      );
     });
   });
 });

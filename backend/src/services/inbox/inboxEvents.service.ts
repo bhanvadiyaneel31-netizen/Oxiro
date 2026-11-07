@@ -14,6 +14,7 @@ export type InboxEventType =
   | 'message.status.updated'
   | 'note.created'
   | 'contact.updated'
+  | 'contact.deleted'
   | 'response.received'
   | 'response.updated'
   | 'followup.created'

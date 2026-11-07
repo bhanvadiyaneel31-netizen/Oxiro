@@ -249,6 +249,10 @@ export async function processOutboundJob(
           templateName: data.payload.templateName,
           language: data.payload.language,
           parameters: data.payload.parameters,
+          headerImage: data.payload.headerImage,
+          headerVideo: data.payload.headerVideo,
+          headerDocument: data.payload.headerDocument,
+          carouselCards: data.payload.carouselCards,
           idempotencyKey: data.idempotencyKey,
           category: data.category,
           rateLimitOptions: data.rateLimitOptions,
@@ -599,17 +603,27 @@ export function getOutboundWorker(): Worker<OutboundJobPayload, SendTextMessageR
 }
 
 /**
- * Gracefully closes the Outbound Worker, allowing active jobs to finish.
+ * Gracefully closes the Outbound Worker with a bounded timeout, allowing active jobs to finish.
  */
-export async function closeOutboundWorker(): Promise<void> {
+export async function closeOutboundWorker(timeoutMs: number = 1500): Promise<void> {
   if (outboundWorker) {
+    const worker = outboundWorker;
+    outboundWorker = null;
     try {
-      await outboundWorker.close();
-      logger.info('🛑 [OutboundWorker] Worker closed successfully');
+      let timer: NodeJS.Timeout | null = null;
+      const timeoutPromise = new Promise<void>((resolve) => {
+        timer = setTimeout(() => {
+          logger.warn(`⚠️ [OutboundWorker] Close timed out after ${timeoutMs}ms`);
+          resolve();
+        }, timeoutMs);
+      });
+      const closePromise = worker.close().then(() => {
+        if (timer) clearTimeout(timer);
+        logger.info('🛑 [OutboundWorker] Worker closed successfully');
+      });
+      await Promise.race([closePromise, timeoutPromise]);
     } catch (err) {
       logger.error('❌ [OutboundWorker] Error closing worker:', err);
-    } finally {
-      outboundWorker = null;
     }
   }
 }

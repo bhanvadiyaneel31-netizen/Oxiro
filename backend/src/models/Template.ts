@@ -5,8 +5,12 @@ export type TemplateCategory = 'MARKETING' | 'UTILITY' | 'AUTHENTICATION';
 
 export type TemplateStatus =
   | 'DRAFT'
+  | 'LOCAL_VALIDATION_PASSED'
   | 'SUBMISSION_PENDING'
+  | 'SUBMISSION_FAILED'
   | 'SUBMITTED'
+  | 'SUBMITTED_TO_META'
+  | 'IN_REVIEW'
   | 'PENDING'
   | 'APPROVED'
   | 'REJECTED'
@@ -15,13 +19,23 @@ export type TemplateStatus =
   | 'ARCHIVED'
   | 'DELETED';
 
-export type TemplateComponentType = 'HEADER' | 'BODY' | 'FOOTER' | 'BUTTONS' | 'CAROUSEL';
+export type TemplateComponentType = 'HEADER' | 'BODY' | 'FOOTER' | 'BUTTONS' | 'CAROUSEL' | 'LIMITED_TIME_OFFER';
+
+export interface ITemplateButton {
+  type: 'QUICK_REPLY' | 'URL' | 'PHONE_NUMBER' | 'OTP' | 'COPY_CODE' | string;
+  text: string;
+  url?: string;
+  phone_number?: string;
+  phoneNumber?: string;
+  example?: unknown;
+  otp_type?: string;
+}
 
 export interface ITemplateCardComponent {
   type: 'HEADER' | 'BODY' | 'BUTTONS';
   format?: string;
   text?: string;
-  buttons?: unknown[];
+  buttons?: ITemplateButton[];
   example?: unknown;
 }
 
@@ -33,9 +47,46 @@ export interface ITemplateComponent {
   type: TemplateComponentType;
   format?: string;
   text?: string;
-  buttons?: unknown[];
+  buttons?: ITemplateButton[];
   cards?: ITemplateCard[];
+  limited_time_offer?: {
+    text?: string;
+    has_expiration?: boolean;
+    expiration_time_ms?: number;
+  };
   example?: unknown;
+}
+
+export interface ITemplateDefaults {
+  variables?: Record<string, string>;
+  headerMedia?: {
+    type: 'IMAGE' | 'VIDEO' | 'DOCUMENT' | 'TEXT' | 'LOCATION';
+    mediaAssetId?: Types.ObjectId | string;
+    url?: string;
+    originalFilename?: string;
+    detectedMimeType?: string;
+    sizeBytes?: number;
+  };
+  carouselCards?: Array<{
+    cardIndex: number;
+    headerMedia?: {
+      type: 'IMAGE' | 'VIDEO';
+      mediaAssetId?: Types.ObjectId | string;
+      url?: string;
+      originalFilename?: string;
+      detectedMimeType?: string;
+      sizeBytes?: number;
+    };
+    variables?: Record<string, string>;
+    buttons?: Array<{
+      type: string;
+      text: string;
+      url?: string;
+      urlVariable?: string;
+    }>;
+  }>;
+  buttonVariables?: Record<string, string>;
+  updatedAt?: Date;
 }
 
 export interface ITemplate extends Document {
@@ -49,8 +100,19 @@ export interface ITemplate extends Document {
   status: TemplateStatus;
   providerTemplateId?: string;
   wabaId?: string;
+  mediaAssetId?: Types.ObjectId;
+  mediaAsset?: {
+    mediaAssetId: Types.ObjectId;
+    gridFsFileId: Types.ObjectId;
+    originalFilename: string;
+    detectedMimeType: string;
+    headerFormat: string;
+    sizeBytes: number;
+    sha256?: string;
+  };
   components: ITemplateComponent[];
   variableCount: number;
+  defaults?: ITemplateDefaults;
   rejectionReason?: string;
   submissionError?: string;
   providerResponse?: Record<string, unknown>;
@@ -66,7 +128,7 @@ export interface ITemplate extends Document {
 /**
  * Computes the total required variable count from template component texts (e.g. {{1}}, {{2}} in BODY).
  */
-export function computeTemplateVariableCount(components?: ITemplateComponent[]): number {
+export function computeTemplateVariableCount(components?: Array<{ text?: string }> | ITemplateComponent[]): number {
   if (!Array.isArray(components) || components.length === 0) return 0;
   let maxVar = 0;
   for (const comp of components) {
@@ -119,17 +181,154 @@ export function renderTemplateText(
   return parts.join('\n\n');
 }
 
+/**
+ * Derives and enriches persistent template defaults from template metadata,
+ * components, and media assets if explicit defaults are missing or incomplete.
+ */
+export function deriveTemplateDefaults(template: Partial<ITemplate>): ITemplateDefaults {
+  const defaults: ITemplateDefaults = template.defaults ? { ...template.defaults } : {};
+  if (!defaults.variables) {
+    defaults.variables = {};
+  }
+
+  // Extract body variables from components if not present in defaults.variables
+  const bodyComp = (template.components || []).find((c: any) => c.type === 'BODY');
+  if (bodyComp && bodyComp.example && typeof bodyComp.example === 'object') {
+    const exBody = (bodyComp.example as any).body_text;
+    if (Array.isArray(exBody) && Array.isArray(exBody[0])) {
+      exBody[0].forEach((val: any, idx: number) => {
+        const key = String(idx + 1);
+        if (!defaults.variables![key] && typeof val === 'string' && val.trim()) {
+          defaults.variables![key] = val.trim();
+        }
+      });
+    }
+  }
+
+  // Extract header media default if not present
+  const headerComp = (template.components || []).find((c: any) => c.type === 'HEADER');
+  if (headerComp && !defaults.headerMedia) {
+    const fmt = String(headerComp.format || '').toUpperCase();
+    if (['IMAGE', 'VIDEO', 'DOCUMENT'].includes(fmt)) {
+      const assetId = template.mediaAssetId || (headerComp as any).mediaAssetId;
+      const mediaAsset = (template as any).mediaAsset;
+      if (assetId) {
+        defaults.headerMedia = {
+          type: fmt as any,
+          mediaAssetId: assetId,
+          url: `/api/templates/media/${assetId}`,
+          originalFilename: mediaAsset?.originalFilename,
+          detectedMimeType: mediaAsset?.detectedMimeType,
+          sizeBytes: mediaAsset?.sizeBytes,
+        };
+      }
+    }
+  }
+
+  // Extract carousel card defaults if not present
+  const carouselComp = (template.components || []).find((c: any) => c.type === 'CAROUSEL');
+  if (
+    carouselComp &&
+    Array.isArray((carouselComp as any).cards) &&
+    (!defaults.carouselCards || defaults.carouselCards.length === 0)
+  ) {
+    defaults.carouselCards = (carouselComp as any).cards.map((card: any, idx: number) => {
+      const cardHeader = (card.components || []).find((c: any) => c.type === 'HEADER');
+      const cardAssetId = card.mediaAssetId || cardHeader?.mediaAssetId;
+      const cardFormat = String(cardHeader?.format || 'IMAGE').toUpperCase();
+      return {
+        cardIndex: idx,
+        headerMedia: cardAssetId
+          ? {
+              type: cardFormat as any,
+              mediaAssetId: cardAssetId,
+              url: `/api/templates/media/${cardAssetId}`,
+            }
+          : undefined,
+      };
+    });
+  }
+
+  return defaults;
+}
+
+/**
+ * Canonicalizes template components and buttons:
+ * - For PHONE_NUMBER buttons: converts `phoneNumber` or `phone_number` to normalized `phone_number`
+ *   (stripping safe separators: whitespace, hyphens, parentheses, dots when unambiguous) and removes `phoneNumber`.
+ * - Preserves URL, QUICK_REPLY, and other buttons as well as CAROUSEL card buttons without loss.
+ */
+export function canonicalizeTemplateComponents<T extends ITemplateComponent = ITemplateComponent>(
+  components?: T[]
+): T[] {
+  if (!Array.isArray(components)) return [];
+
+  const canonicalizeButtonList = (buttons: any[]) => {
+    if (!Array.isArray(buttons)) return buttons;
+    return buttons.map((btn) => {
+      if (!btn || typeof btn !== 'object') return btn;
+      const b = { ...btn };
+      const btnType = (b.type || '').toUpperCase();
+      if (btnType === 'PHONE_NUMBER') {
+        const rawPhone = (b.phone_number !== undefined && b.phone_number !== null
+          ? b.phone_number
+          : b.phoneNumber !== undefined && b.phoneNumber !== null
+          ? b.phoneNumber
+          : '').toString().trim();
+
+        if (rawPhone) {
+          if (rawPhone.startsWith('+')) {
+            b.phone_number = '+' + rawPhone.slice(1).replace(/[\s\-\(\)\.]/g, '');
+          } else {
+            b.phone_number = rawPhone;
+          }
+        }
+        delete b.phoneNumber;
+      }
+      return b;
+    });
+  };
+
+  return components.map((comp) => {
+    if (!comp || typeof comp !== 'object') return comp;
+    const c: any = { ...comp };
+    if (c.type === 'BUTTONS' && Array.isArray(c.buttons)) {
+      c.buttons = canonicalizeButtonList(c.buttons);
+    }
+    if (c.type === 'CAROUSEL' && Array.isArray(c.cards)) {
+      c.cards = c.cards.map((card: any) => {
+        if (!card || !Array.isArray(card.components)) return card;
+        return {
+          ...card,
+          components: card.components.map((cardComp: any) => {
+            if (cardComp?.type === 'BUTTONS' && Array.isArray(cardComp.buttons)) {
+              return {
+                ...cardComp,
+                buttons: canonicalizeButtonList(cardComp.buttons),
+              };
+            }
+            return cardComp;
+          }),
+        };
+      });
+    }
+    return c;
+  });
+}
+
+
 const TemplateComponentSchema = new Schema<ITemplateComponent>(
   {
     type: {
       type: String,
-      enum: ['HEADER', 'BODY', 'FOOTER', 'BUTTONS', 'CAROUSEL'],
+      enum: ['HEADER', 'BODY', 'FOOTER', 'BUTTONS', 'CAROUSEL', 'LIMITED_TIME_OFFER'],
       required: true,
     },
     format: { type: String, trim: true },
     text: { type: String },
     buttons: { type: [Schema.Types.Mixed], default: undefined },
     cards: { type: [Schema.Types.Mixed], default: undefined },
+    limited_time_offer: { type: Schema.Types.Mixed, default: undefined },
     example: { type: Schema.Types.Mixed },
   },
   { _id: false }
@@ -171,8 +370,12 @@ const TemplateSchema = new Schema<ITemplate>(
       type: String,
       enum: [
         'DRAFT',
+        'LOCAL_VALIDATION_PASSED',
         'SUBMISSION_PENDING',
+        'SUBMISSION_FAILED',
         'SUBMITTED',
+        'SUBMITTED_TO_META',
+        'IN_REVIEW',
         'PENDING',
         'APPROVED',
         'REJECTED',
@@ -196,6 +399,17 @@ const TemplateSchema = new Schema<ITemplate>(
     wabaId: {
       type: String,
       trim: true,
+    },
+    mediaAssetId: {
+      type: Schema.Types.ObjectId,
+      ref: 'TemplateMediaAsset',
+    },
+    mediaAsset: {
+      type: Schema.Types.Mixed,
+    },
+    defaults: {
+      type: Schema.Types.Mixed,
+      default: undefined,
     },
     components: {
       type: [TemplateComponentSchema],

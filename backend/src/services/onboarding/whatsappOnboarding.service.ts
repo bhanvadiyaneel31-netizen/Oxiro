@@ -2,6 +2,7 @@ import { Types } from 'mongoose';
 import crypto from 'crypto';
 import { WhatsAppAccount } from '../../models/WhatsAppAccount';
 import { WhatsAppNumber } from '../../models/WhatsAppNumber';
+import { whatsappCloudApiService } from '../whatsapp/whatsappCloudApi.service';
 import { createJwt, verifyJwt, JwtPayload } from '../../utils/crypto';
 import { logger } from '../../utils/logger';
 import { getRedisClient, isRedisConnected } from '../../config/redis';
@@ -55,9 +56,57 @@ export interface OnboardingExchangeResult {
   };
 }
 
+export interface ConnectDeveloperTestAccountParams {
+  tenantId: string;
+  userId: string;
+  accessToken: string;
+  phoneNumberId: string;
+  wabaId: string;
+  label?: string;
+}
+
+export interface ConnectDeveloperTestAccountResult {
+  success: boolean;
+  account: {
+    id: string;
+    wabaId: string;
+    name?: string;
+    status: string;
+    credentialMetadata?: {
+      tokenType?: string;
+      credentialSource?: string;
+      acquiredAt?: Date;
+      expiresAt?: Date;
+      isNonExpiring?: boolean;
+    };
+  };
+  number: {
+    id: string;
+    phoneNumberId: string;
+    displayPhoneNumber: string;
+    verifiedName?: string;
+    status: string;
+    qualityRating?: string;
+  };
+}
+
+export interface SendTestMessageParams {
+  tenantId: string;
+  recipientPhone: string;
+  messageText?: string;
+  phoneNumberId?: string;
+}
+
+export interface SendTestMessageResult {
+  success: boolean;
+  messageId: string;
+  recipientId: string;
+}
+
 export interface OnboardingStatusResult {
   success: boolean;
   connected: boolean;
+  allowDevTestConnection?: boolean;
   account: {
     id: string;
     wabaId: string;
@@ -84,6 +133,17 @@ export interface OnboardingStatusResult {
     };
   } | null;
   numbers: Array<{
+    id: string;
+    phoneNumberId: string;
+    displayPhoneNumber: string;
+    verifiedName?: string;
+    status: string;
+    qualityRating?: string;
+    messagingTier?: string;
+    isRegistered?: boolean;
+    registeredAt?: Date;
+  }>;
+  phoneNumbers?: Array<{
     id: string;
     phoneNumberId: string;
     displayPhoneNumber: string;
@@ -442,17 +502,18 @@ export class WhatsAppOnboardingService {
     const params = options.params || {};
     const headers = options.headers || {};
 
-    // Check test mock handler
-    if (this.mockHandler) {
+    // Check test mock handler (strictly restricted to test mode)
+    if (this.mockHandler && process.env.NODE_ENV === 'test') {
       return await this.mockHandler(endpoint, { method, params, headers, body: options.body });
     }
 
-    // Default mock behavior for test environments or mock tokens
+    // Default mock behavior strictly restricted to test environment
     const isMockMode =
-      process.env.NODE_ENV === 'test' ||
-      process.env.WHATSAPP_MOCK_OUTBOUND === 'true' ||
-      params.code?.startsWith('mock_code_') ||
-      headers['Authorization']?.includes('mock_token_');
+      process.env.NODE_ENV === 'test' &&
+      (process.env.WHATSAPP_MOCK_OUTBOUND === 'true' ||
+        Boolean(params.code?.startsWith('mock_')) ||
+        Boolean(params.access_token?.startsWith('mock_')) ||
+        Boolean(headers['Authorization']?.includes('mock_')));
 
     if (isMockMode) {
       return this.handleDefaultMockCall<T>(endpoint, { method, params, headers, body: options.body });
@@ -505,6 +566,12 @@ export class WhatsAppOnboardingService {
     endpoint: string,
     options: { method: string; params: Record<string, string>; headers: Record<string, string>; body?: any }
   ): T {
+    const authHeader = options.headers?.Authorization || '';
+    const tokenParam = options.params?.access_token || '';
+    if (authHeader.includes('invalid') || tokenParam.includes('invalid') || authHeader.includes('expired') || tokenParam.includes('expired')) {
+      throw new OnboardingError('Meta API error: Invalid or expired OAuth access token', 400, 'META_API_ERROR');
+    }
+
     if (endpoint.includes('oauth/access_token')) {
       const code = options.params.code;
       if (code === 'invalid_code' || code === 'expired_code') {
@@ -528,8 +595,20 @@ export class WhatsAppOnboardingService {
       return { success: true } as T;
     }
 
-    // Inspect phone number
-    if (endpoint.match(/^[0-9]+$/) || endpoint.includes('phone_')) {
+    // Listing WABA phone numbers
+    if (endpoint.includes('phone_numbers')) {
+      return {
+        data: [
+          { id: '1303957239475438', display_phone_number: '+1 (555) 019-9000' },
+          { id: 'mock_phone_1', display_phone_number: '+1 (555) 123-4567' },
+          { id: 'mock_phone_valid', display_phone_number: '+1 (555) 987-6543' },
+        ],
+      } as T;
+    }
+
+    // Inspect phone number (matches phone fields or endpoint name)
+    const fields = options.params?.fields || '';
+    if (fields.includes('display_phone_number') || fields.includes('quality_rating') || endpoint.includes('phone_')) {
       const phoneId = endpoint.split('?')[0];
       return {
         id: phoneId,
@@ -540,8 +619,8 @@ export class WhatsAppOnboardingService {
       } as T;
     }
 
-    // Inspect WABA
-    if (endpoint.includes('waba_') || endpoint.match(/^[0-9]+$/)) {
+    // Inspect WABA (matches WABA fields or fallback)
+    if (fields.includes('currency') || fields.includes('timezone_id') || endpoint.includes('waba_') || endpoint.match(/^[0-9]+$/)) {
       const wabaId = endpoint.split('?')[0];
       return {
         id: wabaId,
@@ -781,24 +860,66 @@ export class WhatsAppOnboardingService {
   }
 
   /**
+   * Checks whether developer test connection is allowed in the current environment.
+   * In production, disabled by default unless ALLOW_DEV_TEST_CONNECTION === 'true'.
+   * In non-production (development, test), enabled by default unless ALLOW_DEV_TEST_CONNECTION !== 'false'.
+   */
+  public isDevTestConnectionAllowed(): boolean {
+    if (process.env.NODE_ENV === 'production') {
+      return process.env.ALLOW_DEV_TEST_CONNECTION === 'true';
+    }
+    return process.env.ALLOW_DEV_TEST_CONNECTION !== 'false';
+  }
+
+  /**
    * Retrieves current connection status for authenticated tenant.
    */
   public async getConnectionStatus(tenantId: string): Promise<OnboardingStatusResult> {
     const tenantObjectId = new Types.ObjectId(tenantId);
 
-    const account = await WhatsAppAccount.findOne({
+    // Prioritize active/connected account for tenant to avoid picking up old disconnected records
+    let account = await WhatsAppAccount.findOne({
       tenantId: tenantObjectId,
+      status: 'CONNECTED',
     }).sort({ updatedAt: -1 });
 
-    const numbers = await WhatsAppNumber.find({
-      tenantId: tenantObjectId,
-    }).sort({ updatedAt: -1 });
+    if (!account) {
+      account = await WhatsAppAccount.findOne({
+        tenantId: tenantObjectId,
+      }).sort({ updatedAt: -1 });
+    }
 
-    const isConnected = !!account && account.status === 'CONNECTED' && !account.health?.reconnectionRequired;
+    let numbers: any[] = [];
+    if (account) {
+      numbers = await WhatsAppNumber.find({
+        tenantId: tenantObjectId,
+        whatsappAccountId: account._id,
+      }).sort({ updatedAt: -1 });
+    }
+    if (numbers.length === 0) {
+      numbers = await WhatsAppNumber.find({
+        tenantId: tenantObjectId,
+      }).sort({ updatedAt: -1 });
+    }
+
+    const isConnected = !!account && account.status === 'CONNECTED';
+
+    const mappedNumbers = numbers.map((n) => ({
+      id: n._id.toString(),
+      phoneNumberId: n.phoneNumberId,
+      displayPhoneNumber: n.displayPhoneNumber,
+      verifiedName: n.verifiedName,
+      status: n.status,
+      qualityRating: n.qualityRating,
+      messagingTier: n.messagingTier,
+      isRegistered: Boolean(n.isRegistered),
+      registeredAt: n.registeredAt,
+    }));
 
     return {
       success: true,
       connected: isConnected,
+      allowDevTestConnection: this.isDevTestConnectionAllowed(),
       account: account
         ? {
             id: account._id.toString(),
@@ -830,17 +951,376 @@ export class WhatsAppOnboardingService {
               : undefined,
           }
         : null,
-      numbers: numbers.map((n) => ({
-        id: n._id.toString(),
-        phoneNumberId: n.phoneNumberId,
-        displayPhoneNumber: n.displayPhoneNumber,
-        verifiedName: n.verifiedName,
-        status: n.status,
-        qualityRating: n.qualityRating,
-        messagingTier: n.messagingTier,
-        isRegistered: Boolean(n.isRegistered),
-        registeredAt: n.registeredAt,
-      })),
+      numbers: mappedNumbers,
+      phoneNumbers: mappedNumbers,
+    };
+  }
+
+  /**
+   * Connects a Meta-provided WhatsApp Cloud API Developer Test Number directly for local end-to-end testing.
+   * Performs server-side verification:
+   * 1. Verifies token and retrieves phone number details.
+   * 2. Verifies token and retrieves WABA details.
+   * 3. Verifies phone number belongs to WABA where permissions allow.
+   * 4. Enforces cross-tenant reassignment prevention.
+   * 5. Encrypts token at rest via AES-256-GCM bound to tenantId.
+   * 6. Marks account CONNECTED and phone number registered.
+   */
+  public async connectDeveloperTestAccount(
+    params: ConnectDeveloperTestAccountParams
+  ): Promise<ConnectDeveloperTestAccountResult> {
+    const { tenantId, userId, accessToken, phoneNumberId, wabaId, label } = params;
+
+    // 1. Guard against accidental exposure in production
+    if (!this.isDevTestConnectionAllowed()) {
+      logger.warn(`[Onboarding] Manual developer test connection rejected: disabled in current environment.`);
+      throw new OnboardingError(
+        'Manual developer test connection is disabled in production environment unless ALLOW_DEV_TEST_CONNECTION=true is configured',
+        403,
+        'DEV_TEST_CONNECTION_DISABLED'
+      );
+    }
+
+    if (!accessToken || typeof accessToken !== 'string' || accessToken.trim() === '') {
+      throw new OnboardingError('Meta Access Token is required', 400, 'MISSING_ACCESS_TOKEN');
+    }
+
+    if (!phoneNumberId || typeof phoneNumberId !== 'string' || phoneNumberId.trim() === '') {
+      throw new OnboardingError('WhatsApp Phone Number ID is required', 400, 'MISSING_PHONE_NUMBER_ID');
+    }
+
+    if (!wabaId || typeof wabaId !== 'string' || wabaId.trim() === '') {
+      throw new OnboardingError('WhatsApp Business Account ID (WABA ID) is required', 400, 'MISSING_WABA_ID');
+    }
+
+    const cleanToken = accessToken.trim();
+    const cleanPhoneId = phoneNumberId.trim();
+    const cleanWabaId = wabaId.trim();
+
+    // 2. Verify Phone Number with Meta Graph API
+    const phoneDetails = await this.callMetaGraphApi<MetaPhoneNumberDetails>(cleanPhoneId, {
+      method: 'GET',
+      params: {
+        fields: 'id,display_phone_number,verified_name,quality_rating,messaging_limit_tier',
+      },
+      headers: {
+        Authorization: `Bearer ${cleanToken}`,
+      },
+    });
+
+    if (!phoneDetails || !phoneDetails.id) {
+      throw new OnboardingError('Failed to verify Phone Number ID with Meta Graph API', 400, 'INVALID_PHONE_NUMBER_ID');
+    }
+
+    // 3. Verify WABA with Meta Graph API
+    const wabaDetails = await this.callMetaGraphApi<MetaWabaDetails>(cleanWabaId, {
+      method: 'GET',
+      params: {
+        fields: 'id,name,currency,timezone_id',
+      },
+      headers: {
+        Authorization: `Bearer ${cleanToken}`,
+      },
+    });
+
+    if (!wabaDetails || !wabaDetails.id) {
+      throw new OnboardingError('Failed to verify WABA ID with Meta Graph API', 400, 'INVALID_WABA_ID');
+    }
+
+    // 4. Verify Phone Number belongs to WABA where permissions allow
+    try {
+      const phoneNumbersList = await this.callMetaGraphApi<{ data?: Array<{ id: string; display_phone_number?: string }> }>(
+        `${cleanWabaId}/phone_numbers`,
+        {
+          method: 'GET',
+          params: {
+            fields: 'id,display_phone_number',
+          },
+          headers: {
+            Authorization: `Bearer ${cleanToken}`,
+          },
+        }
+      );
+
+      if (phoneNumbersList && Array.isArray(phoneNumbersList.data) && phoneNumbersList.data.length > 0) {
+        const matches = phoneNumbersList.data.some((p) => p.id === cleanPhoneId);
+        if (!matches) {
+          logger.warn(`[Onboarding] Phone Number ${cleanPhoneId} not found in WABA ${cleanWabaId} phone numbers list`);
+          throw new OnboardingError(
+            `Phone Number ID ${cleanPhoneId} does not belong to WhatsApp Business Account ${cleanWabaId}`,
+            400,
+            'PHONE_NUMBER_NOT_IN_WABA'
+          );
+        }
+      }
+    } catch (listErr: any) {
+      if (listErr instanceof OnboardingError && listErr.code === 'PHONE_NUMBER_NOT_IN_WABA') {
+        throw listErr;
+      }
+      logger.warn(`[Onboarding] Note: WABA phone_numbers query returned: ${listErr.message}`);
+    }
+
+    // 5. CRITICAL SECURITY GUARD: Cross-Tenant Reassignment Prevention
+    const tenantObjectId = new Types.ObjectId(tenantId);
+
+    const conflictingAccount = await WhatsAppAccount.findOne({
+      wabaId: cleanWabaId,
+      tenantId: { $ne: tenantObjectId },
+    });
+
+    if (conflictingAccount) {
+      logger.warn(
+        `[Onboarding] Cross-tenant conflict! WABA ${cleanWabaId} is already owned by tenant ${conflictingAccount.tenantId}.`
+      );
+      throw new OnboardingError(
+        `WhatsApp Business Account ${cleanWabaId} is already registered to another tenant. Account reassignment is forbidden.`,
+        409,
+        'ACCOUNT_ALREADY_EXISTS_ANOTHER_TENANT'
+      );
+    }
+
+    const conflictingNumber = await WhatsAppNumber.findOne({
+      phoneNumberId: cleanPhoneId,
+      tenantId: { $ne: tenantObjectId },
+    });
+
+    if (conflictingNumber) {
+      logger.warn(
+        `[Onboarding] Cross-tenant conflict! Phone number ${cleanPhoneId} is already owned by tenant ${conflictingNumber.tenantId}.`
+      );
+      throw new OnboardingError(
+        `WhatsApp Phone Number ${cleanPhoneId} is already registered to another tenant. Phone number reassignment is forbidden.`,
+        409,
+        'PHONE_ALREADY_EXISTS_ANOTHER_TENANT'
+      );
+    }
+
+    // 6. Subscribe WABA to Application Webhooks
+    try {
+      await this.callMetaGraphApi<{ success: boolean }>(`${cleanWabaId}/subscribed_apps`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${cleanToken}`,
+        },
+      });
+      logger.info(`[Onboarding] Subscribed app to webhooks for WABA: ${cleanWabaId}`);
+    } catch (subErr: any) {
+      logger.warn(`[Onboarding] Note: Subscribed apps webhook registration returned: ${subErr.message}`);
+    }
+
+    // 7. Persist / Upsert WhatsAppAccount under authenticated tenant
+    let account = await WhatsAppAccount.findOne({
+      tenantId: tenantObjectId,
+      wabaId: cleanWabaId,
+    });
+
+    const accountName = label?.trim() || wabaDetails?.name || phoneDetails?.verified_name || 'Meta Developer Test Account';
+    const now = new Date();
+    // Meta Developer Test Tokens typically expire in ~24 hours
+    const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+
+    const credentialMetadata = {
+      tokenType: 'BEARER',
+      credentialSource: 'MANUAL' as const,
+      acquiredAt: now,
+      expiresAt,
+      isNonExpiring: false,
+    };
+
+    const healthMetadata = {
+      healthStatus: 'HEALTHY' as const,
+      lastCheckedAt: now,
+      lastVerifiedAt: now,
+      lastSuccessAt: now,
+      consecutiveFailures: 0,
+      reconnectionRequired: false,
+      reconnectionReason: undefined,
+      lastAuthErrorCode: undefined,
+      lastAuthErrorMessage: undefined,
+      lastAuthErrorAt: undefined,
+      reconnectionRequiredAt: undefined,
+    };
+
+    if (!account) {
+      account = new WhatsAppAccount({
+        tenantId: tenantObjectId,
+        wabaId: cleanWabaId,
+        name: accountName,
+        status: 'CONNECTED',
+        accessToken: cleanToken, // Encrypted on save via pre('save') hook with AES-256-GCM
+        credentialMetadata,
+        health: healthMetadata,
+      });
+    } else {
+      account.name = accountName;
+      account.status = 'CONNECTED';
+      account.accessToken = cleanToken;
+      account.credentialMetadata = credentialMetadata;
+      account.health = healthMetadata;
+    }
+
+    await account.save();
+
+    // 8. Persist / Upsert WhatsAppNumber under authenticated tenant
+    let number = await WhatsAppNumber.findOne({
+      tenantId: tenantObjectId,
+      phoneNumberId: cleanPhoneId,
+    });
+
+    const displayPhone = phoneDetails?.display_phone_number || 'Unknown';
+    const verifiedName = phoneDetails?.verified_name || accountName;
+    const qualityRating = phoneDetails?.quality_rating || 'GREEN';
+
+    if (!number) {
+      number = new WhatsAppNumber({
+        tenantId: tenantObjectId,
+        whatsappAccountId: account._id,
+        phoneNumberId: cleanPhoneId,
+        displayPhoneNumber: displayPhone,
+        verifiedName,
+        status: 'CONNECTED',
+        qualityRating,
+        isRegistered: true,
+        registeredAt: now,
+      });
+    } else {
+      number.whatsappAccountId = account._id;
+      number.displayPhoneNumber = displayPhone;
+      number.verifiedName = verifiedName;
+      number.status = 'CONNECTED';
+      number.qualityRating = qualityRating;
+      number.isRegistered = true;
+      number.registeredAt = number.registeredAt || now;
+    }
+
+    await number.save();
+
+    logger.info(
+      `[Onboarding] Tenant ${tenantId} successfully connected Meta Developer Test Number ${cleanPhoneId} (WABA ${cleanWabaId})`
+    );
+
+    // 9. Return strictly sanitized response (NEVER return access token!)
+    return {
+      success: true,
+      account: {
+        id: account._id.toString(),
+        wabaId: account.wabaId,
+        name: account.name,
+        status: account.status,
+        credentialMetadata: {
+          tokenType: account.credentialMetadata?.tokenType,
+          credentialSource: account.credentialMetadata?.credentialSource,
+          acquiredAt: account.credentialMetadata?.acquiredAt,
+          expiresAt: account.credentialMetadata?.expiresAt,
+          isNonExpiring: account.credentialMetadata?.isNonExpiring,
+        },
+      },
+      number: {
+        id: number._id.toString(),
+        phoneNumberId: number.phoneNumberId,
+        displayPhoneNumber: number.displayPhoneNumber,
+        verifiedName: number.verifiedName,
+        status: number.status,
+        qualityRating: number.qualityRating,
+      },
+    };
+  }
+
+  /**
+   * Disconnects active WhatsApp account and associated phone numbers for the tenant.
+   */
+  public async disconnectAccount(tenantId: string): Promise<{ success: boolean; message: string }> {
+    const tenantObjectId = new Types.ObjectId(tenantId);
+
+    await WhatsAppAccount.updateMany(
+      { tenantId: tenantObjectId, status: 'CONNECTED' },
+      {
+        $set: {
+          status: 'DISCONNECTED',
+          'health.reconnectionRequired': true,
+          'health.reconnectionReason': 'Manually disconnected by user',
+        },
+      }
+    );
+
+    await WhatsAppNumber.updateMany(
+      { tenantId: tenantObjectId, status: 'CONNECTED' },
+      { $set: { status: 'DISCONNECTED' } }
+    );
+
+    logger.info(`[Onboarding] Tenant ${tenantId} manually disconnected WhatsApp account and phone numbers`);
+
+    return {
+      success: true,
+      message: 'WhatsApp account and phone numbers disconnected successfully',
+    };
+  }
+
+  /**
+   * Sends an explicitly requested test message to a verified recipient phone number.
+   */
+  public async sendTestMessage(params: SendTestMessageParams): Promise<SendTestMessageResult> {
+    const { tenantId, recipientPhone, messageText, phoneNumberId } = params;
+
+    if (!recipientPhone || typeof recipientPhone !== 'string' || recipientPhone.trim().replace(/[^0-9]/g, '').length < 7) {
+      throw new OnboardingError('Valid recipient phone number is required (minimum 7 digits)', 400, 'INVALID_RECIPIENT_PHONE');
+    }
+
+    const tenantObjectId = new Types.ObjectId(tenantId);
+
+    let numberQuery: Record<string, any> = { tenantId: tenantObjectId, status: 'CONNECTED' };
+    if (phoneNumberId && typeof phoneNumberId === 'string' && phoneNumberId.trim() !== '') {
+      numberQuery.phoneNumberId = phoneNumberId.trim();
+    }
+
+    const number = await WhatsAppNumber.findOne(numberQuery).sort({ updatedAt: -1 });
+    if (!number) {
+      throw new OnboardingError(
+        'No connected WhatsApp phone number found for this tenant. Please connect an account first.',
+        404,
+        'PHONE_NUMBER_NOT_FOUND'
+      );
+    }
+
+    const account = await WhatsAppAccount.findOne({
+      _id: number.whatsappAccountId,
+      tenantId: tenantObjectId,
+    }).select('+accessToken');
+
+    if (!account || account.status === 'DISCONNECTED') {
+      throw new OnboardingError(
+        'Associated WhatsApp Business Account is not connected or requires re-authentication',
+        400,
+        'ACCOUNT_NOT_CONNECTED'
+      );
+    }
+
+    const accessToken = account.getDecryptedAccessToken();
+    if (!accessToken) {
+      throw new OnboardingError(
+        'Unable to decrypt access token for test message send. Please reconnect the account.',
+        500,
+        'DECRYPTION_FAILED'
+      );
+    }
+
+    const textToSend = messageText?.trim() || 'Hello from Oxiro! Your WhatsApp Cloud API test number is successfully connected.';
+
+    logger.info(
+      `[Onboarding] Sending explicit test message to ${recipientPhone} from phone number ${number.phoneNumberId} (tenant: ${tenantId})`
+    );
+
+    const result = await whatsappCloudApiService.sendTextMessage({
+      phoneNumberId: number.phoneNumberId,
+      accessToken,
+      to: recipientPhone.trim(),
+      text: textToSend,
+    });
+
+    return {
+      success: true,
+      messageId: result.messageId,
+      recipientId: result.recipientId || recipientPhone,
     };
   }
 

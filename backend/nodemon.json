@@ -1,0 +1,21 @@
+{
+  "watch": [
+    "src"
+  ],
+  "ext": "ts,json",
+  "ignore": [
+    "src/**/*.test.ts",
+    "src/**/__tests__/**",
+    "dist/**",
+    "logs/**",
+    "coverage/**",
+    "tmp/**",
+    "scripts/**",
+    "test/**",
+    "*.log"
+  ],
+  "delay": 2500,
+  "signal": "SIGTERM",
+  "exec": "tsx src/server.ts",
+  "verbose": true
+}

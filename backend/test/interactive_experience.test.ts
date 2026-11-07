@@ -172,6 +172,73 @@ test('▶ Interactive WhatsApp Business Experiences Suite', async (suite) => {
       variableCount: 0,
       components: [{ type: 'BODY', text: 'Pending review deal.' }],
     });
+
+    // Seed Meta sample templates for Jasper's Market
+    await Template.create([
+      {
+        tenantId: tenantAId,
+        name: 'grocery_delivery_utility',
+        language: 'en_US',
+        category: 'MARKETING',
+        status: 'APPROVED',
+        variableCount: 0,
+        components: [
+          { type: 'HEADER', format: 'IMAGE' },
+          { type: 'BODY', text: 'Free delivery for all online orders with Jasper’s Market' },
+          { type: 'BUTTONS', buttons: [{ type: 'URL', text: 'Get free delivery' }] },
+        ],
+      },
+      {
+        tenantId: tenantAId,
+        name: 'recipe_media_carousel',
+        language: 'en_US',
+        category: 'MARKETING',
+        status: 'APPROVED',
+        variableCount: 0,
+        components: [
+          { type: 'BODY', text: 'Our in-house chefs have prepared some delicious and fresh summer recipes.' },
+          {
+            type: 'CAROUSEL',
+            cards: [
+              {
+                components: [
+                  { type: 'HEADER', format: 'IMAGE' },
+                  { type: 'BODY', text: 'Simple and Healthy Sheet Pan Dinner to Feed the Whole Family' },
+                  { type: 'BUTTONS', buttons: [{ type: 'URL', text: 'Get this recipe' }] },
+                ],
+              },
+              {
+                components: [
+                  { type: 'HEADER', format: 'IMAGE' },
+                  { type: 'BODY', text: '3 Plant-Powered Salad Bowls to Fuel Your Week' },
+                  { type: 'BUTTONS', buttons: [{ type: 'URL', text: 'Get this recipe' }] },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        tenantId: tenantAId,
+        name: 'strawberries_limited_offer',
+        language: 'en_US',
+        category: 'MARKETING',
+        status: 'APPROVED',
+        variableCount: 0,
+        components: [
+          { type: 'HEADER', format: 'IMAGE' },
+          { type: 'LIMITED_TIME_OFFER', limited_time_offer: { text: 'Expiring offer!', has_expiration: true } },
+          { type: 'BODY', text: "Fresh strawberries at Jasper's Market are now 20% off! Get them while they last" },
+          {
+            type: 'BUTTONS',
+            buttons: [
+              { type: 'COPY_CODE', example: 'BERRIES20' },
+              { type: 'URL', text: 'Shop now' },
+            ],
+          },
+        ],
+      },
+    ]);
   });
 
   suite.beforeEach(() => {
@@ -196,10 +263,23 @@ test('▶ Interactive WhatsApp Business Experiences Suite', async (suite) => {
 
     assert.ok(preset.name.includes("Jasper's Market"));
     assert.strictEqual(preset.welcomeMessage.buttons.length, 3);
-    assert.strictEqual(preset.welcomeMessage.buttons[0].id, 'shop_online');
-    assert.strictEqual(preset.welcomeMessage.buttons[1].id, 'explore_recipes');
-    assert.strictEqual(preset.welcomeMessage.buttons[2].id, 'view_offers');
+    assert.strictEqual(preset.welcomeMessage.buttons[0].id, 'reply-interactive-with-media');
+    assert.strictEqual(preset.welcomeMessage.buttons[0].title, 'Shop online');
+    assert.strictEqual(preset.welcomeMessage.buttons[1].id, 'reply-media-card-carousel');
+    assert.strictEqual(preset.welcomeMessage.buttons[1].title, 'Get recipe ideas');
+    assert.strictEqual(preset.welcomeMessage.buttons[2].id, 'reply-offer');
+    assert.strictEqual(preset.welcomeMessage.buttons[2].title, 'Current promo');
     assert.strictEqual(preset.buttonActions.length, 3);
+    assert.strictEqual(preset.buttonActions[0].buttonId, 'reply-interactive-with-media');
+    assert.strictEqual(preset.buttonActions[0].actionType, 'TEMPLATE');
+    assert.strictEqual(preset.buttonActions[0].templateName, 'grocery_delivery_utility');
+    assert.strictEqual(preset.buttonActions[1].buttonId, 'reply-media-card-carousel');
+    assert.strictEqual(preset.buttonActions[1].actionType, 'TEMPLATE');
+    assert.strictEqual(preset.buttonActions[1].templateName, 'recipe_media_carousel');
+    assert.strictEqual(preset.buttonActions[2].buttonId, 'reply-offer');
+    assert.strictEqual(preset.buttonActions[2].actionType, 'TEMPLATE');
+    assert.strictEqual(preset.buttonActions[2].templateName, 'strawberries_limited_offer');
+    assert.strictEqual(preset.buttonActions[2].templateCouponCode, 'BERRIES20');
     assert.strictEqual(preset.fallbackAction.enabled, true);
   });
 
@@ -1188,6 +1268,8 @@ test('▶ Interactive WhatsApp Business Experiences Suite', async (suite) => {
       updatedAt: new Date(timeBase),
     });
 
+    expTieOld.updatedAt = new Date(timeBase - 5000);
+    expTieNew.updatedAt = new Date(timeBase);
     const tieExperiences = [expTieOld, expTieNew];
     const tieMatch = interactiveExperienceService.findMatchingExperience(tieExperiences, 'deals');
     assert.ok(tieMatch);
@@ -1476,5 +1558,385 @@ test('▶ Interactive WhatsApp Business Experiences Suite', async (suite) => {
 
     await InteractiveExperience.deleteOne({ _id: validExp._id });
     await WhatsAppNumber.deleteOne({ _id: foreignNumber._id });
+  });
+
+  // --------------------------------------------------------------------------
+  // TEST 23: Jasper's Market Button Replies Route to Exact Sample Templates
+  // --------------------------------------------------------------------------
+  await suite.test('23. Jasper’s Market preset button replies route to grocery image-header, recipe carousel, and offer templates', async () => {
+    const preset = interactiveExperienceService.getJaspersMarketPreset();
+    const jasperExp = await interactiveExperienceService.createExperience(tenantAId, preset as any);
+
+    // 23a. Shop online -> grocery_delivery_utility image-header template
+    outboundSends.length = 0;
+    const msgId1 = `wamid.jasper_btn_grocery_${Date.now()}`;
+    const event1 = {
+      messageId: msgId1,
+      senderWaId: contactA.phone,
+      phoneNumberId: numberA.phoneNumberId,
+      displayPhoneNumber: numberA.displayPhoneNumber,
+      wabaId: accountA.wabaId,
+      timestamp: String(Math.floor(Date.now() / 1000)),
+      messageType: 'interactive',
+      rawMessage: {
+        from: contactA.phone,
+        id: msgId1,
+        type: 'interactive',
+        interactive: {
+          type: 'button_reply',
+          button_reply: { id: 'reply-interactive-with-media', title: 'Shop online' },
+        },
+      },
+    };
+    await whatsappWebhookProcessor.processIncomingMessage(event1 as any);
+
+    assert.strictEqual(outboundSends.length, 1);
+    assert.strictEqual(outboundSends[0].type, 'TEMPLATE');
+    assert.strictEqual(outboundSends[0].templateName, 'grocery_delivery_utility');
+    assert.ok(outboundSends[0].headerImage?.mediaUrl?.includes('asset_manager'));
+
+    // 23b. Get recipe ideas -> recipe_media_carousel carousel template
+    outboundSends.length = 0;
+    const msgId2 = `wamid.jasper_btn_carousel_${Date.now()}`;
+    const event2 = {
+      messageId: msgId2,
+      senderWaId: contactA.phone,
+      phoneNumberId: numberA.phoneNumberId,
+      displayPhoneNumber: numberA.displayPhoneNumber,
+      wabaId: accountA.wabaId,
+      timestamp: String(Math.floor(Date.now() / 1000)),
+      messageType: 'interactive',
+      rawMessage: {
+        from: contactA.phone,
+        id: msgId2,
+        type: 'interactive',
+        interactive: {
+          type: 'button_reply',
+          button_reply: { id: 'reply-media-card-carousel', title: 'Get recipe ideas' },
+        },
+      },
+    };
+    await whatsappWebhookProcessor.processIncomingMessage(event2 as any);
+
+    assert.strictEqual(outboundSends.length, 1);
+    assert.strictEqual(outboundSends[0].type, 'TEMPLATE');
+    assert.strictEqual(outboundSends[0].templateName, 'recipe_media_carousel');
+    assert.strictEqual(outboundSends[0].carouselCards?.length, 2);
+    assert.ok(outboundSends[0].carouselCards[0].headerImage?.mediaUrl?.includes('1389202275965231')); // sheet pan dinner
+    assert.ok(outboundSends[0].carouselCards[1].headerImage?.mediaUrl?.includes('3255815791260974')); // salad bowl
+
+    // 23c. Current promo -> strawberries_limited_offer limited-time offer template
+    outboundSends.length = 0;
+    const msgId3 = `wamid.jasper_btn_offer_${Date.now()}`;
+    const event3 = {
+      messageId: msgId3,
+      senderWaId: contactA.phone,
+      phoneNumberId: numberA.phoneNumberId,
+      displayPhoneNumber: numberA.displayPhoneNumber,
+      wabaId: accountA.wabaId,
+      timestamp: String(Math.floor(Date.now() / 1000)),
+      messageType: 'interactive',
+      rawMessage: {
+        from: contactA.phone,
+        id: msgId3,
+        type: 'interactive',
+        interactive: {
+          type: 'button_reply',
+          button_reply: { id: 'reply-offer', title: 'Current promo' },
+        },
+      },
+    };
+    await whatsappWebhookProcessor.processIncomingMessage(event3 as any);
+
+    assert.strictEqual(outboundSends.length, 1);
+    assert.strictEqual(outboundSends[0].type, 'TEMPLATE');
+    assert.strictEqual(outboundSends[0].templateName, 'strawberries_limited_offer');
+    assert.ok(outboundSends[0].headerImage?.mediaUrl?.includes('1393969325614091')); // strawberries
+    assert.strictEqual(outboundSends[0].couponCode, 'BERRIES20');
+    assert.ok(typeof outboundSends[0].limitedTimeOffer?.expirationTimeMs === 'number');
+    assert.ok(outboundSends[0].limitedTimeOffer.expirationTimeMs > Date.now());
+
+    await InteractiveExperience.deleteOne({ _id: jasperExp._id });
+  });
+
+  // --------------------------------------------------------------------------
+  // TEST 24: Unknown Inbound Text Triggers Welcome Menu for Jasper Preset & Deduplicates
+  // --------------------------------------------------------------------------
+  await suite.test('24. Unknown inbound text triggers welcome menu for Jasper preset and deduplicates webhook retries', async () => {
+    const preset = interactiveExperienceService.getJaspersMarketPreset();
+    const jasperExp = await interactiveExperienceService.createExperience(tenantAId, preset as any);
+
+    outboundSends.length = 0;
+    const msgId = `wamid.jasper_unknown_text_${Date.now()}`;
+    const event = {
+      messageId: msgId,
+      senderWaId: contactA.phone,
+      phoneNumberId: numberA.phoneNumberId,
+      displayPhoneNumber: numberA.displayPhoneNumber,
+      wabaId: accountA.wabaId,
+      timestamp: String(Math.floor(Date.now() / 1000)),
+      messageType: 'text',
+      textBody: 'Do you deliver organic avocados on Saturdays?',
+      rawMessage: {
+        from: contactA.phone,
+        id: msgId,
+        type: 'text',
+        text: { body: 'Do you deliver organic avocados on Saturdays?' },
+      },
+    };
+
+    // First delivery: triggers welcome interactive
+    await whatsappWebhookProcessor.processIncomingMessage(event as any);
+    assert.strictEqual(outboundSends.length, 1);
+    assert.strictEqual(outboundSends[0].type, 'INTERACTIVE');
+    assert.strictEqual(outboundSends[0].bodyText, "Welcome to Jasper's Market! What can we help you with today?");
+    assert.strictEqual(outboundSends[0].buttons?.length, 3);
+    assert.strictEqual(outboundSends[0].buttons[0].id, 'reply-interactive-with-media');
+
+    // Duplicate webhook redelivery of same message ID: deduplicated, no second send
+    await whatsappWebhookProcessor.processIncomingMessage(event as any);
+    assert.strictEqual(outboundSends.length, 1);
+
+    await InteractiveExperience.deleteOne({ _id: jasperExp._id });
+  });
+
+  // --------------------------------------------------------------------------
+  // TEST 25: Unrecognized Button Reply on Jasper Experience Re-Sends Welcome Menu
+  // --------------------------------------------------------------------------
+  await suite.test('25. Unrecognized button reply on Jasper’s Market experience re-sends welcome menu', async () => {
+    const preset = interactiveExperienceService.getJaspersMarketPreset();
+    const jasperExp = await interactiveExperienceService.createExperience(tenantAId, preset as any);
+
+    outboundSends.length = 0;
+    const msgId = `wamid.jasper_unknown_btn_${Date.now()}`;
+    const event = {
+      messageId: msgId,
+      senderWaId: contactA.phone,
+      phoneNumberId: numberA.phoneNumberId,
+      displayPhoneNumber: numberA.displayPhoneNumber,
+      wabaId: accountA.wabaId,
+      timestamp: String(Math.floor(Date.now() / 1000)),
+      messageType: 'interactive',
+      rawMessage: {
+        from: contactA.phone,
+        id: msgId,
+        type: 'interactive',
+        interactive: {
+          type: 'button_reply',
+          button_reply: { id: 'reply-unrecognized-12345', title: 'Unknown Option' },
+        },
+      },
+    };
+
+    await whatsappWebhookProcessor.processIncomingMessage(event as any);
+    assert.strictEqual(outboundSends.length, 1);
+    assert.strictEqual(outboundSends[0].type, 'INTERACTIVE');
+    assert.strictEqual(outboundSends[0].bodyText, "Welcome to Jasper's Market! What can we help you with today?");
+
+    await InteractiveExperience.deleteOne({ _id: jasperExp._id });
+  });
+
+  // --------------------------------------------------------------------------
+  // TEST 26: Missing, Unapproved, or Incompatible Templates Fail Closed
+  // --------------------------------------------------------------------------
+  await suite.test('26. Missing or unapproved templates fail closed during validation and runtime', async () => {
+    // 26a. Missing template configuration rejected
+    await assert.rejects(
+      async () => {
+        await interactiveExperienceService.createExperience(tenantAId, {
+          name: 'Missing Template Journey',
+          welcomeMessage: { bodyText: 'Welcome', buttons: [{ id: 'b1', title: 'Btn' }] },
+          buttonActions: [
+            {
+              buttonId: 'b1',
+              actionType: 'TEMPLATE',
+              templateName: 'non_existent_template_xyz',
+            },
+          ],
+        });
+      },
+      /Referenced template not found or does not belong to this tenant/
+    );
+
+    // 26b. Unapproved (PENDING) template rejected
+    await assert.rejects(
+      async () => {
+        await interactiveExperienceService.createExperience(tenantAId, {
+          name: 'Pending Template Journey',
+          welcomeMessage: { bodyText: 'Welcome', buttons: [{ id: 'b1', title: 'Btn' }] },
+          buttonActions: [
+            {
+              buttonId: 'b1',
+              actionType: 'TEMPLATE',
+              templateName: 'jaspers_pending_deal',
+            },
+          ],
+        });
+      },
+      /Only APPROVED templates are eligible for customer experiences/
+    );
+
+    // 26c. LTO template with missing coupon code rejected
+    await assert.rejects(
+      async () => {
+        await interactiveExperienceService.createExperience(tenantAId, {
+          name: 'LTO Missing Code Journey',
+          welcomeMessage: { bodyText: 'Welcome', buttons: [{ id: 'b1', title: 'Promo' }] },
+          buttonActions: [
+            {
+              buttonId: 'b1',
+              actionType: 'TEMPLATE',
+              templateName: 'strawberries_limited_offer',
+              templateHeaderImage: { mediaUrl: 'https://cdn.example.com/strawberries.jpg' },
+              // templateCouponCode omitted
+            },
+          ],
+        });
+      },
+      /has a COPY_CODE button and requires a configured templateCouponCode/
+    );
+  });
+
+  // --------------------------------------------------------------------------
+  // TEST 27: Direct Outbound LTO Template Validation and Payload Construction
+  // --------------------------------------------------------------------------
+  await suite.test('27. Direct outbound gateway enforces LTO expiration, coupon code, and provider payload structure', async () => {
+    // 27a. LTO template requires valid future expirationTimeMs
+    await assert.rejects(
+      async () => {
+        await originalSendTemplateMessage.call(whatsappOutboundService, {
+          tenantId: tenantAId,
+          whatsappNumberId: numberA._id,
+          to: contactA.phone,
+          templateName: 'strawberries_limited_offer',
+          couponCode: 'BERRIES20',
+          headerImage: { mediaUrl: 'https://cdn.example.com/strawberries.jpg' },
+          limitedTimeOffer: { expirationTimeMs: Date.now() - 1000 }, // past expiration
+        });
+      },
+      /requires a valid future expirationTimeMs/
+    );
+
+    // 27b. LTO template requires valid couponCode
+    await assert.rejects(
+      async () => {
+        await originalSendTemplateMessage.call(whatsappOutboundService, {
+          tenantId: tenantAId,
+          whatsappNumberId: numberA._id,
+          to: contactA.phone,
+          templateName: 'strawberries_limited_offer',
+          couponCode: '', // empty
+          headerImage: { mediaUrl: 'https://cdn.example.com/strawberries.jpg' },
+          limitedTimeOffer: { expirationTimeMs: Date.now() + 86400000 },
+        });
+      },
+      /requires a valid couponCode/
+    );
+
+    // 27c. Non-LTO template rejects limitedTimeOffer option
+    await assert.rejects(
+      async () => {
+        await originalSendTemplateMessage.call(whatsappOutboundService, {
+          tenantId: tenantAId,
+          whatsappNumberId: numberA._id,
+          to: contactA.phone,
+          templateName: 'grocery_delivery_utility',
+          headerImage: { mediaUrl: 'https://cdn.example.com/groceries.jpg' },
+          limitedTimeOffer: { expirationTimeMs: Date.now() + 86400000 },
+        });
+      },
+      /does not support limited_time_offer/
+    );
+  });
+
+  // --------------------------------------------------------------------------
+  // TEST 28: Non-Jasper Auto-Reply Rules and Interactive Experiences Preserved
+  // --------------------------------------------------------------------------
+  await suite.test('28. Existing non-Jasper Auto-Reply Rules and Interactive Experiences continue working as expected', async () => {
+    const accountB = await WhatsAppAccount.create({
+      tenantId: tenantBId,
+      wabaId: `waba_b_${Date.now()}`,
+      status: 'CONNECTED',
+      accessToken: 'encrypted_mock_access_token_beta',
+    });
+
+    const numberB = await WhatsAppNumber.create({
+      tenantId: tenantBId,
+      whatsappAccountId: accountB._id,
+      phoneNumberId: `pn_b_${Date.now()}`,
+      displayPhoneNumber: '+15554567890',
+      verifiedName: 'Beta Store',
+      qualityRating: 'GREEN',
+      codeVerificationStatus: 'VERIFIED',
+    });
+
+    // 28a. Generic interactive experience triggered by keyword
+    const customExp = await InteractiveExperience.create({
+      tenantId: tenantBId,
+      name: 'Custom Tenant B Store',
+      enabled: true,
+      triggerKeywords: ['catalog', 'products'],
+      welcomeMessage: {
+        bodyText: 'Browse our catalog below:',
+        buttons: [{ id: 'cat_1', title: 'Catalog 1' }],
+      },
+      buttonActions: [
+        {
+          buttonId: 'cat_1',
+          actionType: 'TEXT',
+          textMessage: 'Catalog 1 details',
+        },
+      ],
+    });
+
+    outboundSends.length = 0;
+    const msgId = `wamid.tb_custom_${Date.now()}`;
+    const event = {
+      messageId: msgId,
+      senderWaId: contactB.phone,
+      phoneNumberId: numberB.phoneNumberId,
+      displayPhoneNumber: numberB.displayPhoneNumber,
+      wabaId: accountB.wabaId,
+      timestamp: String(Math.floor(Date.now() / 1000)),
+      messageType: 'text',
+      textBody: 'products please',
+      rawMessage: {
+        from: contactB.phone,
+        id: msgId,
+        type: 'text',
+        text: { body: 'products please' },
+      },
+    };
+
+    await whatsappWebhookProcessor.processIncomingMessage(event as any);
+    assert.strictEqual(outboundSends.length, 1);
+    assert.strictEqual(outboundSends[0].bodyText, 'Browse our catalog below:');
+
+    // 28b. Unrelated text on non-Jasper tenant does not trigger arbitrary welcome
+    outboundSends.length = 0;
+    const msgId2 = `wamid.tb_unrelated_${Date.now()}`;
+    const event2 = {
+      messageId: msgId2,
+      senderWaId: contactB.phone,
+      phoneNumberId: numberB.phoneNumberId,
+      displayPhoneNumber: numberB.displayPhoneNumber,
+      wabaId: accountB.wabaId,
+      timestamp: String(Math.floor(Date.now() / 1000)),
+      messageType: 'text',
+      textBody: 'What is your refund policy?',
+      rawMessage: {
+        from: contactB.phone,
+        id: msgId2,
+        type: 'text',
+        text: { body: 'What is your refund policy?' },
+      },
+    };
+
+    await whatsappWebhookProcessor.processIncomingMessage(event2 as any);
+    assert.strictEqual(outboundSends.length, 0);
+
+    await InteractiveExperience.deleteOne({ _id: customExp._id });
+    await WhatsAppNumber.deleteOne({ _id: numberB._id });
+    await WhatsAppAccount.deleteOne({ _id: accountB._id });
   });
 });

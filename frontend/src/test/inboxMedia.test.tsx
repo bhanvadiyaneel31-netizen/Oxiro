@@ -173,8 +173,8 @@ describe('Chats Package 5: Frontend Media Attachments & Rendering', () => {
         />
       );
 
-      // In expired window, template flow is active and ordinary media attachment is not offered
-      expect(screen.queryByTestId('composer-attach-btn')).not.toBeInTheDocument();
+      // In expired window, template flow is active and ordinary media attachment is disabled
+      expect(screen.getByTestId('composer-attach-btn')).toBeDisabled();
       expect(screen.getByText(/24h Service Window Expired/i)).toBeInTheDocument();
     });
 

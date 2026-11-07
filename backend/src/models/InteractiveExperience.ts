@@ -39,6 +39,11 @@ export interface IInteractiveButtonAction {
     id?: string;
   };
   templateCarouselCards?: IInteractiveCarouselCardConfig[];
+  templateLimitedTimeOffer?: {
+    expirationHours?: number;
+    expirationTimeMs?: number;
+  };
+  templateCouponCode?: string;
   textMessage?: string;
   agentId?: Types.ObjectId;
   handoffMinutes?: number;
@@ -140,6 +145,15 @@ const InteractiveButtonActionSchema = new Schema<IInteractiveButtonAction>(
     },
     templateCarouselCards: {
       type: Schema.Types.Mixed,
+      default: undefined,
+    },
+    templateLimitedTimeOffer: {
+      type: Schema.Types.Mixed,
+      default: undefined,
+    },
+    templateCouponCode: {
+      type: String,
+      trim: true,
       default: undefined,
     },
     textMessage: {

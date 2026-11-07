@@ -65,6 +65,9 @@ export interface Customer360Profile {
     phone: string;
     email?: string;
     stage: string;
+    status?: string;
+    expectedBusiness?: number;
+    customFields?: Record<string, any>;
     tags: string[];
     createdAt: Date;
     lastInteractionAt?: Date | null;
@@ -292,7 +295,11 @@ export class Customer360Service {
 
     // Check active conversation window
     const now = new Date();
-    const windowUntil = latestConv?.conversationWindowUntil || contact.conversationWindowUntil;
+    const windowUntil =
+      latestConv?.serviceWindowExpiresAt ||
+      latestConv?.conversationWindowUntil ||
+      contact.serviceWindowExpiresAt ||
+      contact.conversationWindowUntil;
     const isWindowActive = windowUntil ? new Date(windowUntil) > now : false;
 
     // Resolve assigned agent if present
@@ -397,6 +404,9 @@ export class Customer360Service {
         phone: contact.phone,
         email: contact.email,
         stage: contact.stage,
+        status: contact.status || (contact.optedOut ? 'OPTED_OUT' : 'ACTIVE'),
+        expectedBusiness: contact.expectedBusiness ?? 0,
+        customFields: contact.customFields || {},
         tags: contact.tags || [],
         createdAt: contact.createdAt,
         lastInteractionAt: contact.lastActivityAt || contact.lastInboundAt || contact.updatedAt,

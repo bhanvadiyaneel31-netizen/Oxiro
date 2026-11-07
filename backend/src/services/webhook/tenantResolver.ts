@@ -48,8 +48,17 @@ export class TenantResolverService {
     }
 
     // 1. Production resolution: Lookup registered WhatsAppNumber in MongoDB
-    const registeredNumber = await WhatsAppNumber.findOne({ phoneNumberId });
-    if (registeredNumber) {
+    // Multi-tenant safety: Check for duplicate/ambiguous registrations across tenants
+    const matchingNumbers = await WhatsAppNumber.find({ phoneNumberId });
+    if (matchingNumbers.length > 1) {
+      logger.error(
+        `[TENANT_RESOLVER_QUARANTINE] Ambiguous routing: phone_number_id "${phoneNumberId}" is registered to ${matchingNumbers.length} tenants (${matchingNumbers.map((m) => m.tenantId.toString()).join(', ')}). Quarantining webhook event to prevent cross-tenant data leakage.`
+      );
+      return null;
+    }
+
+    if (matchingNumbers.length === 1 && matchingNumbers[0].isActive) {
+      const registeredNumber = matchingNumbers[0];
       return {
         tenantId: registeredNumber.tenantId,
         whatsappNumberId: registeredNumber._id,

@@ -12,13 +12,20 @@ import {
   WhatsAppAccount,
   Template,
   InteractiveExperience,
+  OutboundIdempotencyLedger,
 } from '../src/models';
 
 import { whatsappOutboundService } from '../src/services/outbound/whatsappOutbound.service';
-import { whatsappCloudApiService } from '../src/services/whatsapp/whatsappCloudApi.service';
+import { whatsappCloudApiService, WhatsAppCloudApiError } from '../src/services/whatsapp/whatsappCloudApi.service';
 import { interactiveExperienceService } from '../src/services/interactive/interactiveExperience.service';
 import { outboundRateLimiterService } from '../src/services/limiter/outboundRateLimiter.service';
 import { outboundIdempotencyService } from '../src/services/outbound/outboundIdempotency.service';
+import { templateValidationService } from '../src/services/templates/templateValidation.service';
+import {
+  templateSubmissionService,
+  sanitizeComponentsForMeta,
+} from '../src/services/templates/templateSubmission.service';
+import { templateMediaStorageService } from '../src/services/templates/templateMediaStorage.service';
 
 /**
  * ============================================================================
@@ -65,6 +72,8 @@ test('▶ Phase 2: WhatsApp Carousel Templates Suite', async (suite) => {
   let inconsistentCardsCarouselTemplateA: any;
   let unsupportedButtonCarouselTemplateA: any;
   let videoCarouselTemplateA: any;
+  let documentCarouselTemplateA: any;
+  let approvedVideoCarouselTemplateA: any;
   let underflowCarouselTemplateA: any;
   let overflowCarouselTemplateA: any;
   let approvedCarouselTemplateB: any;
@@ -290,7 +299,7 @@ test('▶ Phase 2: WhatsApp Carousel Templates Suite', async (suite) => {
       ],
     });
 
-    // Video Carousel Template (Unsupported format in Phase 2)
+    // Video Carousel Template (Inconsistent card formats: card 0 VIDEO, card 1 IMAGE)
     videoCarouselTemplateA = await Template.create({
       tenantId: tenantAId,
       name: 'video_card_carousel',
@@ -304,6 +313,44 @@ test('▶ Phase 2: WhatsApp Carousel Templates Suite', async (suite) => {
           cards: [
             { components: [{ type: 'HEADER', format: 'VIDEO' }] },
             { components: [{ type: 'HEADER', format: 'IMAGE' }] },
+          ],
+        },
+      ],
+    });
+
+    // Document Carousel Template (Unsupported format in carousels: DOCUMENT)
+    documentCarouselTemplateA = await Template.create({
+      tenantId: tenantAId,
+      name: 'document_card_carousel',
+      language: 'en_US',
+      category: 'MARKETING',
+      status: 'APPROVED',
+      variableCount: 0,
+      components: [
+        {
+          type: 'CAROUSEL',
+          cards: [
+            { components: [{ type: 'HEADER', format: 'DOCUMENT' }] },
+            { components: [{ type: 'HEADER', format: 'DOCUMENT' }] },
+          ],
+        },
+      ],
+    });
+
+    // Approved Video Carousel Template (All cards VIDEO)
+    approvedVideoCarouselTemplateA = await Template.create({
+      tenantId: tenantAId,
+      name: 'approved_video_carousel',
+      language: 'en_US',
+      category: 'MARKETING',
+      status: 'APPROVED',
+      variableCount: 0,
+      components: [
+        {
+          type: 'CAROUSEL',
+          cards: [
+            { components: [{ type: 'HEADER', format: 'VIDEO' }] },
+            { components: [{ type: 'HEADER', format: 'VIDEO' }] },
           ],
         },
       ],
@@ -444,7 +491,13 @@ test('▶ Phase 2: WhatsApp Carousel Templates Suite', async (suite) => {
       whatsappNumberId: waNumberA._id,
       direction: 'OUTBOUND',
       type: 'IMAGE',
-      content: { media: { mediaId: validMediaIdA } },
+      content: {
+        media: {
+          mediaId: validMediaIdA,
+          uploadedAt: new Date(),
+          uploadProvenance: 'OXIRIO_OUTBOUND_UPLOAD',
+        },
+      },
       provider: { messageId: `wamid.valid_seed_${Date.now()}` },
       createdAt: new Date(),
     });
@@ -457,7 +510,13 @@ test('▶ Phase 2: WhatsApp Carousel Templates Suite', async (suite) => {
       whatsappNumberId: waNumberA._id,
       direction: 'OUTBOUND',
       type: 'IMAGE',
-      content: { media: { mediaId: 'meta_salad_bowl_media_id_12345' } },
+      content: {
+        media: {
+          mediaId: 'meta_salad_bowl_media_id_12345',
+          uploadedAt: new Date(),
+          uploadProvenance: 'OXIRIO_OUTBOUND_UPLOAD',
+        },
+      },
       provider: { messageId: 'wamid.salad_bowl_seed' },
       createdAt: new Date(),
     });
@@ -471,7 +530,13 @@ test('▶ Phase 2: WhatsApp Carousel Templates Suite', async (suite) => {
       whatsappNumberId: waNumberA2._id,
       direction: 'OUTBOUND',
       type: 'IMAGE',
-      content: { media: { mediaId: tenantAWrongNumberMediaId } },
+      content: {
+        media: {
+          mediaId: tenantAWrongNumberMediaId,
+          uploadedAt: new Date(),
+          uploadProvenance: 'OXIRIO_OUTBOUND_UPLOAD',
+        },
+      },
       provider: { messageId: `wamid.wrong_phone_${Date.now()}` },
       createdAt: new Date(),
     });
@@ -485,7 +550,13 @@ test('▶ Phase 2: WhatsApp Carousel Templates Suite', async (suite) => {
       whatsappNumberId: waNumberA._id,
       direction: 'OUTBOUND',
       type: 'IMAGE',
-      content: { media: { mediaId: expiredMediaIdWithExpiresAt } },
+      content: {
+        media: {
+          mediaId: expiredMediaIdWithExpiresAt,
+          uploadedAt: new Date(Date.now() - 35 * 24 * 60 * 60 * 1000),
+          uploadProvenance: 'OXIRIO_OUTBOUND_UPLOAD',
+        },
+      },
       provider: { messageId: `wamid.expired_35d_a_${Date.now()}` },
       createdAt: new Date(Date.now() - 35 * 24 * 60 * 60 * 1000), // 35 days ago
       updatedAt: new Date(Date.now() - 35 * 24 * 60 * 60 * 1000),
@@ -500,7 +571,13 @@ test('▶ Phase 2: WhatsApp Carousel Templates Suite', async (suite) => {
       whatsappNumberId: waNumberA._id,
       direction: 'OUTBOUND',
       type: 'IMAGE',
-      content: { media: { mediaId: expiredMediaIdWithTtl } },
+      content: {
+        media: {
+          mediaId: expiredMediaIdWithTtl,
+          uploadedAt: new Date(Date.now() - 40 * 24 * 60 * 60 * 1000),
+          uploadProvenance: 'OXIRIO_OUTBOUND_UPLOAD',
+        },
+      },
       provider: { messageId: `wamid.expired_35d_b_${Date.now()}` },
       createdAt: new Date(Date.now() - 40 * 24 * 60 * 60 * 1000), // 40 days ago
       updatedAt: new Date(Date.now() - 40 * 24 * 60 * 60 * 1000),
@@ -707,26 +784,47 @@ test('▶ Phase 2: WhatsApp Carousel Templates Suite', async (suite) => {
   });
 
   // --------------------------------------------------------------------------
-  // TEST 4: Unsupported card headers (e.g. VIDEO) are rejected
+  // TEST 4: Unsupported card headers (e.g. DOCUMENT) are rejected & VIDEO cards supported
   // --------------------------------------------------------------------------
-  await suite.test('4. Unsupported card headers (e.g. VIDEO) are rejected', async () => {
+  await suite.test('4. Unsupported card headers (e.g. DOCUMENT) are rejected & VIDEO cards supported', async () => {
+    // 4a. Unsupported format (DOCUMENT) rejected
     await assert.rejects(
       async () => {
         await whatsappOutboundService.sendTemplateMessage({
           tenantId: tenantAId,
           whatsappNumberId: waNumberA._id,
           to: contactA.phone,
-          templateId: videoCarouselTemplateA._id,
+          templateId: documentCarouselTemplateA._id,
           carouselCards: [
-            { cardIndex: 0, headerImage: { mediaUrl: 'https://cdn.example.com/card0.jpg' } },
-            { cardIndex: 1, headerImage: { mediaUrl: 'https://cdn.example.com/card1.jpg' } },
+            { cardIndex: 0, headerImage: { mediaUrl: 'https://cdn.example.com/doc0.pdf' } },
+            { cardIndex: 1, headerImage: { mediaUrl: 'https://cdn.example.com/doc1.pdf' } },
           ],
         });
       },
-      /Video carousels are not supported/
+      /Only IMAGE and VIDEO cards are supported/
     );
 
-    assert.strictEqual(providerDispatches.length, 0);
+    // 4b. Video carousels dispatch successfully
+    const videoResult = await whatsappOutboundService.sendTemplateMessage({
+      tenantId: tenantAId,
+      whatsappNumberId: waNumberA._id,
+      to: contactA.phone,
+      templateId: approvedVideoCarouselTemplateA._id,
+      carouselCards: [
+        { cardIndex: 0, headerVideo: { mediaUrl: 'https://cdn.example.com/video0.mp4' } },
+        { cardIndex: 1, headerVideo: { mediaUrl: 'https://cdn.example.com/video1.mp4' } },
+      ],
+    });
+
+    assert.strictEqual(videoResult.success, true);
+    assert.strictEqual(providerDispatches.length, 1);
+    assert.deepStrictEqual(providerDispatches[0].carouselCards[0].headerVideo, {
+      link: 'https://cdn.example.com/video0.mp4',
+    });
+    assert.deepStrictEqual(providerDispatches[0].carouselCards[1].headerVideo, {
+      link: 'https://cdn.example.com/video1.mp4',
+    });
+    providerDispatches.length = 0;
   });
 
   // --------------------------------------------------------------------------
@@ -759,7 +857,13 @@ test('▶ Phase 2: WhatsApp Carousel Templates Suite', async (suite) => {
       whatsappNumberId: waNumberB._id,
       direction: 'OUTBOUND',
       type: 'IMAGE',
-      content: { media: { mediaId: tenantBMediaId } },
+      content: {
+        media: {
+          mediaId: tenantBMediaId,
+          uploadedAt: new Date(),
+          uploadProvenance: 'OXIRIO_OUTBOUND_UPLOAD',
+        },
+      },
       provider: { messageId: `wamid.tb_${Date.now()}` },
     });
 
@@ -796,6 +900,36 @@ test('▶ Phase 2: WhatsApp Carousel Templates Suite', async (suite) => {
         });
       },
       /Media does not belong to the sending WhatsApp phone number/
+    );
+
+    // 5d. Inbound customer media ID cannot be repurposed for outbound dispatch
+    const inboundCustomerMediaId = `meta_inbound_cust_media_${Date.now()}`;
+    await Message.create({
+      tenantId: tenantAId,
+      conversationId: convA._id,
+      contactId: contactA._id,
+      whatsappNumberId: waNumberA._id,
+      direction: 'INBOUND',
+      type: 'IMAGE',
+      content: { media: { mediaId: inboundCustomerMediaId } },
+      provider: { messageId: `wamid.inbound_cust_${Date.now()}` },
+    });
+
+    await assert.rejects(
+      async () => {
+        await whatsappOutboundService.sendTemplateMessage({
+          tenantId: tenantAId,
+          whatsappNumberId: waNumberA._id,
+          to: contactA.phone,
+          templateId: approvedCarouselTemplateA._id,
+          parameters: ['Alice'],
+          carouselCards: [
+            { cardIndex: 0, headerImage: { mediaUrl: 'https://cdn.example.com/img0.jpg' } },
+            { cardIndex: 1, headerImage: { mediaId: inboundCustomerMediaId } },
+          ],
+        });
+      },
+      /Inbound customer media cannot be used for outbound dispatches/
     );
 
     assert.strictEqual(providerDispatches.length, 0);
@@ -1013,6 +1147,147 @@ test('▶ Phase 2: WhatsApp Carousel Templates Suite', async (suite) => {
       },
       /Media ID has expired.*30 days/
     );
+
+    // E3. Unverified media ID where provider returns not_found fails closed
+    await assert.rejects(
+      async () => {
+        await whatsappOutboundService.sendTemplateMessage({
+          tenantId: tenantAId,
+          whatsappNumberId: waNumberA._id,
+          to: contactA.phone,
+          templateId: approvedCarouselTemplateA._id,
+          parameters: ['Alice'],
+          carouselCards: [
+            { cardIndex: 0, headerImage: { mediaUrl: 'https://cdn.example.com/img0.jpg' } },
+            { cardIndex: 1, headerImage: { mediaId: 'unverified_media_not_found_123' } },
+          ],
+        });
+      },
+      /validity or ownership could not be established/
+    );
+
+    // E4. Media recorded in OutboundIdempotencyLedger within 30 days is accepted
+    const ledgerMediaId = `meta_ledger_media_${Date.now()}`;
+    await OutboundIdempotencyLedger.create({
+      tenantId: tenantAId,
+      whatsappNumberId: waNumberA._id,
+      idempotencyKey: `idemp_media_upload_${Date.now()}`,
+      requestFingerprint: `fp_media_${Date.now()}`,
+      conversationId: convA._id,
+      status: 'PROCESSING',
+      claimId: `claim_${Date.now()}`,
+      leaseExpiresAt: new Date(Date.now() + 60000),
+      providerMediaId: ledgerMediaId,
+      mediaUploadedAt: new Date(),
+      uploadProvenance: 'OXIRIO_OUTBOUND_UPLOAD',
+    });
+
+    const ledgerResult = await whatsappOutboundService.sendTemplateMessage({
+      tenantId: tenantAId,
+      whatsappNumberId: waNumberA._id,
+      to: contactA.phone,
+      templateId: approvedCarouselTemplateA._id,
+      parameters: ['Alice'],
+      carouselCards: [
+        { cardIndex: 0, headerImage: { mediaUrl: 'https://cdn.example.com/img0.jpg' } },
+        { cardIndex: 1, headerImage: { mediaId: ledgerMediaId } },
+      ],
+    });
+    assert.strictEqual(ledgerResult.success, true);
+    assert.strictEqual(providerDispatches.length, 1);
+    assert.strictEqual(providerDispatches[0].carouselCards?.[1].headerImage?.id, ledgerMediaId);
+    providerDispatches.length = 0;
+
+    // E5. A recent message referencing an old media ID does NOT refresh expiry
+    const oldMediaWithRecentReference = `meta_old_referenced_recently_${Date.now()}`;
+    // Original upload/dispatch message: 35 days ago
+    await (Message as any).collection.insertOne({
+      tenantId: tenantAId,
+      conversationId: convA._id,
+      contactId: contactA._id,
+      whatsappNumberId: waNumberA._id,
+      direction: 'OUTBOUND',
+      type: 'IMAGE',
+      content: {
+        media: {
+          mediaId: oldMediaWithRecentReference,
+          uploadedAt: new Date(Date.now() - 35 * 24 * 60 * 60 * 1000),
+          uploadProvenance: 'OXIRIO_OUTBOUND_UPLOAD',
+        },
+      },
+      provider: { messageId: `wamid.old_msg_${Date.now()}` },
+      createdAt: new Date(Date.now() - 35 * 24 * 60 * 60 * 1000), // 35 days ago
+      updatedAt: new Date(Date.now() - 35 * 24 * 60 * 60 * 1000),
+    });
+    // Subsequent message: sent 2 days ago referencing that same old media ID
+    await (Message as any).collection.insertOne({
+      tenantId: tenantAId,
+      conversationId: convA._id,
+      contactId: contactA._id,
+      whatsappNumberId: waNumberA._id,
+      direction: 'OUTBOUND',
+      type: 'IMAGE',
+      content: {
+        media: {
+          mediaId: oldMediaWithRecentReference,
+          uploadedAt: new Date(Date.now() - 35 * 24 * 60 * 60 * 1000),
+          uploadProvenance: 'OXIRIO_OUTBOUND_UPLOAD',
+        },
+      },
+      provider: { messageId: `wamid.recent_msg_${Date.now()}` },
+      createdAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000), // 2 days ago
+      updatedAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000),
+    });
+
+    // Attempting to use oldMediaWithRecentReference MUST be rejected because its earliest upload was 35 days ago
+    await assert.rejects(
+      async () => {
+        await whatsappOutboundService.sendTemplateMessage({
+          tenantId: tenantAId,
+          whatsappNumberId: waNumberA._id,
+          to: contactA.phone,
+          templateId: approvedCarouselTemplateA._id,
+          parameters: ['Alice'],
+          carouselCards: [
+            { cardIndex: 0, headerImage: { mediaUrl: 'https://cdn.example.com/img0.jpg' } },
+            { cardIndex: 1, headerImage: { mediaId: oldMediaWithRecentReference } },
+          ],
+        });
+      },
+      /Media ID has expired.*30 days/
+    );
+
+    // E6. Provider metadata lookup does not imply ownership; unknown media without local record fails closed
+    const mockUnknownMediaId = `meta_cloud_existing_but_unowned_${Date.now()}`;
+    whatsappCloudApiService.setMockMediaMetadataHandler(async (params) => {
+      return {
+        id: params.mediaId,
+        url: `https://lookaside.fbsbx.com/whatsapp_business/attachments/mock_${params.mediaId}`,
+        mimeType: 'image/jpeg',
+        fileSize: 2048,
+      };
+    });
+
+    try {
+      await assert.rejects(
+        async () => {
+          await whatsappOutboundService.sendTemplateMessage({
+            tenantId: tenantAId,
+            whatsappNumberId: waNumberA._id,
+            to: contactA.phone,
+            templateId: approvedCarouselTemplateA._id,
+            parameters: ['Alice'],
+            carouselCards: [
+              { cardIndex: 0, headerImage: { mediaUrl: 'https://cdn.example.com/img0.jpg' } },
+              { cardIndex: 1, headerImage: { mediaId: mockUnknownMediaId } },
+            ],
+          });
+        },
+        /validity or ownership could not be established/
+      );
+    } finally {
+      whatsappCloudApiService.setMockMediaMetadataHandler(null);
+    }
 
     assert.strictEqual(providerDispatches.length, 0);
   });
@@ -1348,5 +1623,581 @@ test('▶ Phase 2: WhatsApp Carousel Templates Suite', async (suite) => {
     assert.deepStrictEqual(providerDispatches[0].carouselCards[1].headerImage, {
       link: 'https://cdn.example.com/journey_card1.jpg',
     });
+  });
+
+  // --------------------------------------------------------------------------
+  // TEST 11: Phase 1 Carousel Local Preflight Validation
+  // --------------------------------------------------------------------------
+  await suite.test('11. Phase 1 Carousel Local Preflight Validation', async () => {
+    // 11a. Valid 3-card image carousel
+    const validPayload: any = {
+      name: 'flower_bouquet_valid',
+      language: 'en_US',
+      category: 'MARKETING',
+      components: [
+        {
+          type: 'BODY',
+          text: 'Explore our latest seasonal flower bouquets collection!',
+        },
+        {
+          type: 'CAROUSEL',
+          cards: [
+            {
+              components: [
+                {
+                  type: 'HEADER',
+                  format: 'IMAGE',
+                  example: { header_handle: ['4:valid_meta_handle_card1'] },
+                },
+                { type: 'BODY', text: 'Classic Roses Bouquet with fresh greenery' },
+                {
+                  type: 'BUTTONS',
+                  buttons: [
+                    { type: 'URL', text: 'Buy Now', url: 'https://flowerstore.com/bouquets/{{1}}', example: ['roses'] },
+                  ],
+                },
+              ],
+            },
+            {
+              components: [
+                {
+                  type: 'HEADER',
+                  format: 'IMAGE',
+                  example: { header_handle: ['4:valid_meta_handle_card2'] },
+                },
+                { type: 'BODY', text: 'Spring Tulips in vibrant pastel colors' },
+                {
+                  type: 'BUTTONS',
+                  buttons: [
+                    { type: 'URL', text: 'Buy Now', url: 'https://flowerstore.com/bouquets/{{1}}', example: ['tulips'] },
+                  ],
+                },
+              ],
+            },
+            {
+              components: [
+                {
+                  type: 'HEADER',
+                  format: 'IMAGE',
+                  example: { header_handle: ['4:valid_meta_handle_card3'] },
+                },
+                { type: 'BODY', text: 'Sunflowers & Lilies rustic summer arrangement' },
+                {
+                  type: 'BUTTONS',
+                  buttons: [
+                    { type: 'URL', text: 'Buy Now', url: 'https://flowerstore.com/bouquets/{{1}}', example: ['sunflowers'] },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const validRes = templateValidationService.validateTemplatePayload(validPayload);
+    assert.strictEqual(validRes.valid, true);
+    assert.strictEqual(validRes.errors.length, 0);
+
+    // 11b. Rejects non-MARKETING category
+    const utilityPayload = { ...validPayload, category: 'UTILITY' };
+    const utilityRes = templateValidationService.validateTemplatePayload(utilityPayload);
+    assert.strictEqual(utilityRes.valid, false);
+    assert.ok(utilityRes.errors.some((e) => e.includes('only supported for the MARKETING category')));
+
+    // 11c. Rejects DOCUMENT/PDF format in carousel card header
+    const docPayload = JSON.parse(JSON.stringify(validPayload));
+    docPayload.components[1].cards[0].components[0].format = 'DOCUMENT';
+    const docRes = templateValidationService.validateTemplatePayload(docPayload);
+    assert.strictEqual(docRes.valid, false);
+    assert.ok(docRes.errors.some((e) => e.includes('must be IMAGE or VIDEO') || e.includes('DOCUMENT, PDF, and AUDIO are strictly rejected')));
+
+    // 11d. Rejects raw HTTP URLs in example.header_handle
+    const urlHandlePayload = JSON.parse(JSON.stringify(validPayload));
+    urlHandlePayload.components[1].cards[0].components[0].example = {
+      header_handle: ['https://images.unsplash.com/photo-12345.jpg'],
+    };
+    const urlHandleRes = templateValidationService.validateTemplatePayload(urlHandlePayload);
+    assert.strictEqual(urlHandleRes.valid, false);
+    assert.ok(urlHandleRes.errors.some((e) => e.includes('cannot be a raw HTTP URL')));
+
+    // 11e. Rejects top-level HEADER in carousel template
+    const topHeaderPayload = JSON.parse(JSON.stringify(validPayload));
+    topHeaderPayload.components.unshift({ type: 'HEADER', format: 'TEXT', text: 'Notice' });
+    const topHeaderRes = templateValidationService.validateTemplatePayload(topHeaderPayload);
+    assert.strictEqual(topHeaderRes.valid, false);
+    assert.ok(topHeaderRes.errors.some((e) => e.includes('cannot contain a top-level HEADER component')));
+
+    // 11f. Rejects inconsistent card header formats (IMAGE + VIDEO)
+    const mixedFormatPayload = JSON.parse(JSON.stringify(validPayload));
+    mixedFormatPayload.components[1].cards[0].components[0].format = 'IMAGE';
+    mixedFormatPayload.components[1].cards[1].components[0].format = 'VIDEO';
+    const mixedFormatRes = templateValidationService.validateTemplatePayload(mixedFormatPayload);
+    assert.strictEqual(mixedFormatRes.valid, false);
+    assert.ok(mixedFormatRes.errors.some((e) => e.includes('identical media format')));
+
+    // 11g. Rejects URL button with dynamic variable but no example array
+    const noExBtnPayload = JSON.parse(JSON.stringify(validPayload));
+    delete noExBtnPayload.components[1].cards[0].components[2].buttons[0].example;
+    const noExBtnRes = templateValidationService.validateTemplatePayload(noExBtnPayload);
+    assert.strictEqual(noExBtnRes.valid, false);
+    assert.ok(noExBtnRes.errors.some((e) => e.includes('requires an example array')));
+  });
+
+  // --------------------------------------------------------------------------
+  // TEST 12: Graph API HTTP 400 results in SUBMISSION_FAILED, never REJECTED
+  // --------------------------------------------------------------------------
+  await suite.test('12. Graph API HTTP 400 results in SUBMISSION_FAILED, never REJECTED', async () => {
+    // Create a draft template
+    const draftTpl = await Template.create({
+      tenantId: tenantAId,
+      name: 'flower_bouquet_failed_demo',
+      language: 'en_US',
+      category: 'MARKETING',
+      status: 'DRAFT',
+      variableCount: 0,
+      components: [
+        {
+          type: 'BODY',
+          text: 'Seasonal bouquet collection',
+        },
+        {
+          type: 'CAROUSEL',
+          cards: [
+            {
+              components: [
+                { type: 'HEADER', format: 'IMAGE', example: { header_handle: ['4:mock_valid_handle_1'] } },
+                { type: 'BODY', text: 'Bouquet 1' },
+              ],
+            },
+            {
+              components: [
+                { type: 'HEADER', format: 'IMAGE', example: { header_handle: ['4:mock_valid_handle_2'] } },
+                { type: 'BODY', text: 'Bouquet 2' },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    // Mock createMessageTemplate throwing HTTP 400 Invalid parameter (like Meta Graph API)
+    const originalCreate = whatsappCloudApiService.createMessageTemplate;
+    (whatsappCloudApiService as any).createMessageTemplate = async () => {
+      throw new WhatsAppCloudApiError('Invalid parameter', 400, 100);
+    };
+
+    try {
+      await assert.rejects(
+        async () => {
+          await templateSubmissionService.submitTemplate({
+            templateId: draftTpl._id.toString(),
+            tenantId: tenantAId.toString(),
+          });
+        },
+        (err: any) => {
+          assert.strictEqual(err.statusCode, 400);
+          assert.strictEqual(err.code, 'SUBMISSION_FAILED');
+          return true;
+        }
+      );
+
+      // Verify DB state: MUST be SUBMISSION_FAILED, NEVER REJECTED!
+      const updated = await Template.findById(draftTpl._id);
+      assert.ok(updated);
+      assert.strictEqual(updated.status, 'SUBMISSION_FAILED');
+      assert.strictEqual(updated.rejectedAt, undefined);
+      assert.strictEqual(updated.rejectionReason, undefined);
+      assert.match(updated.submissionError || '', /Invalid parameter/);
+    } finally {
+      whatsappCloudApiService.createMessageTemplate = originalCreate;
+    }
+  });
+
+  // --------------------------------------------------------------------------
+  // TEST 13: Missing media sample handle fails fast with MISSING_MEDIA_ATTACHMENT
+  // --------------------------------------------------------------------------
+  await suite.test('13. Missing media sample handle fails fast with MISSING_MEDIA_ATTACHMENT', async () => {
+    const missingMediaTpl = await Template.create({
+      tenantId: tenantAId,
+      name: 'flower_bouquet_missing_media',
+      language: 'en_US',
+      category: 'MARKETING',
+      status: 'DRAFT',
+      variableCount: 0,
+      components: [
+        {
+          type: 'BODY',
+          text: 'Seasonal bouquet collection',
+        },
+        {
+          type: 'CAROUSEL',
+          cards: [
+            {
+              components: [
+                { type: 'HEADER', format: 'IMAGE' }, // No example and no mediaAssetId!
+                { type: 'BODY', text: 'Bouquet 1' },
+              ],
+            },
+            {
+              components: [
+                { type: 'HEADER', format: 'IMAGE' },
+                { type: 'BODY', text: 'Bouquet 2' },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    await assert.rejects(
+      async () => {
+        await templateSubmissionService.submitTemplate({
+          templateId: missingMediaTpl._id.toString(),
+          tenantId: tenantAId.toString(),
+        });
+      },
+      (err: any) => {
+        assert.strictEqual(err.code, 'MISSING_MEDIA_ATTACHMENT');
+        return true;
+      }
+    );
+
+    const updated = await Template.findById(missingMediaTpl._id);
+    assert.strictEqual(updated?.status, 'SUBMISSION_FAILED');
+  });
+
+  // --------------------------------------------------------------------------
+  // TEST 14: SUBMISSION_FAILED template cannot be sent
+  // --------------------------------------------------------------------------
+  await suite.test('14. SUBMISSION_FAILED template cannot be sent', async () => {
+    const failedTpl = await Template.create({
+      tenantId: tenantAId,
+      name: 'failed_carousel_send_blocked',
+      language: 'en_US',
+      category: 'MARKETING',
+      status: 'SUBMISSION_FAILED',
+      variableCount: 0,
+      components: [
+        {
+          type: 'CAROUSEL',
+          cards: [
+            { components: [{ type: 'HEADER', format: 'IMAGE' }] },
+            { components: [{ type: 'HEADER', format: 'IMAGE' }] },
+          ],
+        },
+      ],
+    });
+
+    await assert.rejects(
+      async () => {
+        await whatsappOutboundService.sendTemplateMessage({
+          tenantId: tenantAId,
+          whatsappNumberId: waNumberA._id,
+          to: contactA.phone,
+          templateId: failedTpl._id,
+          carouselCards: [
+            { cardIndex: 0, headerImage: { mediaUrl: 'https://cdn.example.com/c0.jpg' } },
+            { cardIndex: 1, headerImage: { mediaUrl: 'https://cdn.example.com/c1.jpg' } },
+          ],
+        });
+      },
+      /is not APPROVED by Meta \(current status: SUBMISSION_FAILED\)/
+    );
+  });
+
+  // --------------------------------------------------------------------------
+  // TEST 15: Carousel card with invalid mediaAssetId fails fast with MEDIA_RETRIEVAL_FAILED
+  // --------------------------------------------------------------------------
+  await suite.test('15. Carousel card with invalid mediaAssetId fails with MEDIA_RETRIEVAL_FAILED', async () => {
+    const nonExistentAssetId = new Types.ObjectId().toString();
+    const badAssetTpl = await Template.create({
+      tenantId: tenantAId,
+      name: 'carousel_missing_gridfs_asset',
+      language: 'en_US',
+      category: 'MARKETING',
+      status: 'DRAFT',
+      variableCount: 0,
+      components: [
+        {
+          type: 'BODY',
+          text: 'Check out our new catalog',
+        },
+        {
+          type: 'CAROUSEL',
+          cards: [
+            {
+              mediaAssetId: nonExistentAssetId,
+              components: [
+                { type: 'HEADER', format: 'IMAGE' },
+                { type: 'BODY', text: 'Card 1 text' },
+              ],
+            },
+            {
+              components: [
+                { type: 'HEADER', format: 'IMAGE', example: { header_handle: ['h:mock_valid_handle_2'] } },
+                { type: 'BODY', text: 'Card 2 text' },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    await assert.rejects(
+      async () => {
+        await templateSubmissionService.submitTemplate({
+          templateId: badAssetTpl._id.toString(),
+          tenantId: tenantAId.toString(),
+        });
+      },
+      (err: any) => {
+        assert.strictEqual(err.code, 'MEDIA_RETRIEVAL_FAILED');
+        return true;
+      }
+    );
+
+    const updated = await Template.findById(badAssetTpl._id);
+    assert.strictEqual(updated?.status, 'SUBMISSION_FAILED');
+  });
+
+  // --------------------------------------------------------------------------
+  // TEST 16: Meta resumable upload failure throws META_MEDIA_UPLOAD_FAILED
+  // --------------------------------------------------------------------------
+  await suite.test('16. Meta resumable upload failure throws META_MEDIA_UPLOAD_FAILED', async () => {
+    // Store valid dummy media in GridFS
+    const dummyJpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00]);
+    const storedAsset = await templateMediaStorageService.storeMedia({
+      tenantId: tenantAId,
+      headerFormat: 'IMAGE',
+      originalFilename: 'sample_card.jpg',
+      buffer: dummyJpg,
+      category: 'MARKETING',
+    });
+
+    const uploadFailTpl = await Template.create({
+      tenantId: tenantAId,
+      name: 'carousel_meta_upload_fails',
+      language: 'en_US',
+      category: 'MARKETING',
+      status: 'DRAFT',
+      variableCount: 0,
+      components: [
+        {
+          type: 'BODY',
+          text: 'Check out our collection',
+        },
+        {
+          type: 'CAROUSEL',
+          cards: [
+            {
+              mediaAssetId: storedAsset._id.toString(),
+              components: [
+                { type: 'HEADER', format: 'IMAGE' },
+                { type: 'BODY', text: 'Card 1 text' },
+              ],
+            },
+            {
+              components: [
+                { type: 'HEADER', format: 'IMAGE', example: { header_handle: ['h:mock_valid_handle_2'] } },
+                { type: 'BODY', text: 'Card 2 text' },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    const originalUpload = whatsappCloudApiService.uploadTemplateSampleMedia;
+    (whatsappCloudApiService as any).uploadTemplateSampleMedia = async () => {
+      throw new Error('Meta Resumable Upload session failed: Network reset');
+    };
+
+    try {
+      await assert.rejects(
+        async () => {
+          await templateSubmissionService.submitTemplate({
+            templateId: uploadFailTpl._id.toString(),
+            tenantId: tenantAId.toString(),
+          });
+        },
+        (err: any) => {
+          assert.strictEqual(err.code, 'META_MEDIA_UPLOAD_FAILED');
+          return true;
+        }
+      );
+    } finally {
+      whatsappCloudApiService.uploadTemplateSampleMedia = originalUpload;
+    }
+
+    const updated = await Template.findById(uploadFailTpl._id);
+    assert.strictEqual(updated?.status, 'SUBMISSION_FAILED');
+  });
+
+  // --------------------------------------------------------------------------
+  // TEST 17: Valid media assets upload to Meta, assign header_handles, and sanitize payload
+  // --------------------------------------------------------------------------
+  await suite.test('17. Valid media assets upload to Meta, assign header_handles, and sanitize payload', async () => {
+    const dummyJpg1 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x01]);
+    const dummyJpg2 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x02]);
+
+    const asset1 = await templateMediaStorageService.storeMedia({
+      tenantId: tenantAId,
+      headerFormat: 'IMAGE',
+      originalFilename: 'card1.jpg',
+      buffer: dummyJpg1,
+      category: 'MARKETING',
+    });
+    const asset2 = await templateMediaStorageService.storeMedia({
+      tenantId: tenantAId,
+      headerFormat: 'IMAGE',
+      originalFilename: 'card2.jpg',
+      buffer: dummyJpg2,
+      category: 'MARKETING',
+    });
+
+    const successTpl = await Template.create({
+      tenantId: tenantAId,
+      name: 'flower_bouquet_full_success',
+      language: 'en_US',
+      category: 'MARKETING',
+      status: 'DRAFT',
+      variableCount: 0,
+      components: [
+        {
+          type: 'BODY',
+          text: 'Our fresh summer bouquets',
+        },
+        {
+          type: 'CAROUSEL',
+          cards: [
+            {
+              mediaAssetId: asset1._id.toString(),
+              mediaUrl: `/api/templates/media/${asset1._id}`,
+              components: [
+                { type: 'HEADER', format: 'IMAGE' },
+                { type: 'BODY', text: 'Bouquet 1' },
+                { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Order 1' }] },
+              ],
+            },
+            {
+              mediaAssetId: asset2._id.toString(),
+              mediaUrl: `/api/templates/media/${asset2._id}`,
+              components: [
+                { type: 'HEADER', format: 'IMAGE' },
+                { type: 'BODY', text: 'Bouquet 2' },
+                { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Order 2' }] },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    let uploadedCount = 0;
+    const originalUpload = whatsappCloudApiService.uploadTemplateSampleMedia;
+    (whatsappCloudApiService as any).uploadTemplateSampleMedia = async (params: any) => {
+      uploadedCount++;
+      return {
+        headerHandle: `4:mock_resumable_handle_${uploadedCount}`,
+      };
+    };
+
+    let dispatchedComponents: any = null;
+    const originalCreate = whatsappCloudApiService.createMessageTemplate;
+    (whatsappCloudApiService as any).createMessageTemplate = async (params: any) => {
+      dispatchedComponents = params.components;
+      return {
+        id: 'meta_tpl_carousel_12345',
+        status: 'PENDING',
+        category: 'MARKETING',
+      };
+    };
+
+    try {
+      const result = await templateSubmissionService.submitTemplate({
+        templateId: successTpl._id.toString(),
+        tenantId: tenantAId.toString(),
+      });
+
+      assert.strictEqual(result.success, true);
+      assert.strictEqual(result.providerTemplateId, 'meta_tpl_carousel_12345');
+      assert.strictEqual(uploadedCount, 2, 'Both cards must upload sample media to Meta');
+
+      // Verify dispatched components are sanitized
+      assert.ok(dispatchedComponents);
+      const carouselComp = dispatchedComponents.find((c: any) => c.type === 'CAROUSEL');
+      assert.ok(carouselComp);
+      assert.strictEqual(carouselComp.cards.length, 2);
+
+      // Verify no database-only or non-Meta fields remain on cards
+      for (const card of carouselComp.cards) {
+        assert.strictEqual(card._id, undefined, 'Internal _id must be stripped from card');
+        assert.strictEqual(card.mediaAssetId, undefined, 'mediaAssetId must be stripped from card');
+        assert.strictEqual(card.mediaUrl, undefined, 'mediaUrl must be stripped from card');
+
+        const header = card.components.find((cc: any) => cc.type === 'HEADER');
+        assert.ok(header);
+        assert.strictEqual(header.format, 'IMAGE');
+        assert.ok(header.example);
+        assert.ok(Array.isArray(header.example.header_handle));
+        assert.match(header.example.header_handle[0], /^4:mock_resumable_handle_/);
+      }
+    } finally {
+      whatsappCloudApiService.uploadTemplateSampleMedia = originalUpload;
+      whatsappCloudApiService.createMessageTemplate = originalCreate;
+    }
+  });
+
+  // --------------------------------------------------------------------------
+  // TEST 18: sanitizeComponentsForMeta strips non-schema fields correctly
+  // --------------------------------------------------------------------------
+  await suite.test('18. sanitizeComponentsForMeta strips non-schema fields correctly', () => {
+    const raw = [
+      {
+        _id: '507f1f77bcf86cd799439011',
+        type: 'BODY',
+        text: 'Hello world',
+        mediaAssetId: '507f1f77bcf86cd799439012',
+      },
+      {
+        _id: '507f1f77bcf86cd799439013',
+        type: 'CAROUSEL',
+        cards: [
+          {
+            _id: '507f1f77bcf86cd799439014',
+            mediaAssetId: '507f1f77bcf86cd799439015',
+            mediaUrl: 'https://example.com/photo.jpg',
+            components: [
+              {
+                _id: '507f1f77bcf86cd799439016',
+                type: 'HEADER',
+                format: 'IMAGE',
+                example: { header_handle: ['4:valid_handle', 'http://invalid.url'] },
+              },
+              {
+                _id: '507f1f77bcf86cd799439017',
+                type: 'BODY',
+                text: 'Card text',
+              },
+            ],
+          },
+        ],
+      },
+    ];
+
+    const sanitized = sanitizeComponentsForMeta(raw);
+    assert.strictEqual(sanitized[0]._id, undefined);
+    assert.strictEqual(sanitized[0].mediaAssetId, undefined);
+    assert.strictEqual(sanitized[1]._id, undefined);
+
+    const card = sanitized[1].cards[0];
+    assert.strictEqual(card._id, undefined);
+    assert.strictEqual(card.mediaAssetId, undefined);
+    assert.strictEqual(card.mediaUrl, undefined);
+
+    const header = card.components[0];
+    assert.strictEqual(header._id, undefined);
+    assert.deepStrictEqual(header.example.header_handle, ['4:valid_handle'], 'HTTP URLs must be filtered out of handles');
   });
 });

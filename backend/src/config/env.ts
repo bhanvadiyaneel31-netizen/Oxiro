@@ -32,6 +32,7 @@ export interface AppConfig {
   WHATSAPP_CONFIG_ID?: string;
   WHATSAPP_GRAPH_API_VERSION?: string;
   FRONTEND_URL?: string;
+  ALLOW_DEV_TEST_CONNECTION?: boolean;
 }
 
 export class ConfigurationError extends Error {
@@ -113,6 +114,14 @@ export function validateEnvironment(): AppConfig {
     );
   }
 
+  // 8. Security Invariant: Mock outbound mode must NEVER be enabled outside test mode (NODE_ENV=test)
+  const enableMockOutbound = process.env.WHATSAPP_MOCK_OUTBOUND === 'true';
+  if (enableMockOutbound && !isTest) {
+    throw new ConfigurationError(
+      `CRITICAL SECURITY VIOLATION: WHATSAPP_MOCK_OUTBOUND cannot be enabled in "${nodeEnv}" environment. Mock outbound transport is strictly restricted to test mode (NODE_ENV=test) to prevent accidental message suppression in staging or production.`
+    );
+  }
+
   if (missing.length > 0 || weak.length > 0) {
     const errorDetails = [
       ...(missing.length > 0 ? [`Missing required production secrets: [${missing.join(', ')}]`] : []),
@@ -144,6 +153,9 @@ export function validateEnvironment(): AppConfig {
     WHATSAPP_CONFIG_ID: process.env.WHATSAPP_CONFIG_ID || process.env.META_EMBEDDED_SIGNUP_CONFIG_ID,
     WHATSAPP_GRAPH_API_VERSION: process.env.WHATSAPP_GRAPH_API_VERSION || 'v22.0',
     FRONTEND_URL: frontendUrl,
+    ALLOW_DEV_TEST_CONNECTION:
+      process.env.ALLOW_DEV_TEST_CONNECTION === 'true' ||
+      (!isProduction && process.env.ALLOW_DEV_TEST_CONNECTION !== 'false'),
   };
 }
 

@@ -33,9 +33,16 @@ export interface IContact extends Document {
   phone: string;
   email?: string;
   stage: ContactStage;
+  status?: string;
+  expectedBusiness?: number;
+  customFields?: Record<string, any>;
   tags: string[];
+  assignedAgentId?: Types.ObjectId | null;
   consent: IContactConsent;
   optedOut: boolean;
+  marketingOptOut?: boolean;
+  optOutCategories?: string[];
+  optedOutPhoneNumbers?: string[];
   optedOutAt?: Date;
   optOutAt?: Date;
   optOutSource?: string;
@@ -49,8 +56,11 @@ export interface IContact extends Document {
   utilityConsent: boolean;
   authenticationConsent: boolean;
   lastInboundAt?: Date;
+  lastInboundMessageAt?: Date;
   lastOutboundAt?: Date;
   conversationWindowUntil?: Date;
+  serviceWindowExpiresAt?: Date;
+  isServiceWindowOpen?: boolean;
   lastActivityAt?: Date;
   createdAt: Date;
   updatedAt: Date;
@@ -104,9 +114,29 @@ const ContactSchema = new Schema<IContact>(
       default: 'NEW_LEAD',
       required: true,
     },
+    status: {
+      type: String,
+      default: 'ACTIVE',
+      trim: true,
+    },
+    expectedBusiness: {
+      type: Number,
+      default: 0,
+      min: [0, 'Expected business cannot be negative'],
+    },
+    customFields: {
+      type: Schema.Types.Mixed,
+      default: {},
+    },
     tags: {
       type: [String],
       default: [],
+    },
+    assignedAgentId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Agent',
+      default: null,
+      index: true,
     },
     consent: {
       type: ContactConsentSchema,
@@ -120,6 +150,18 @@ const ContactSchema = new Schema<IContact>(
     optedOut: {
       type: Boolean,
       default: false,
+    },
+    marketingOptOut: {
+      type: Boolean,
+      default: false,
+    },
+    optOutCategories: {
+      type: [String],
+      default: [],
+    },
+    optedOutPhoneNumbers: {
+      type: [String],
+      default: [],
     },
     optedOutAt: {
       type: Date,
@@ -204,10 +246,16 @@ const ContactSchema = new Schema<IContact>(
     lastInboundAt: {
       type: Date,
     },
+    lastInboundMessageAt: {
+      type: Date,
+    },
     lastOutboundAt: {
       type: Date,
     },
     conversationWindowUntil: {
+      type: Date,
+    },
+    serviceWindowExpiresAt: {
       type: Date,
     },
     lastActivityAt: {
@@ -216,8 +264,16 @@ const ContactSchema = new Schema<IContact>(
   },
   {
     timestamps: true,
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true },
   }
 );
+
+// Virtual for real-time customer service window status
+ContactSchema.virtual('isServiceWindowOpen').get(function (this: IContact) {
+  const expiresAt = this.serviceWindowExpiresAt || this.conversationWindowUntil;
+  return Boolean(expiresAt && new Date(expiresAt).getTime() > Date.now());
+});
 
 // Compound unique index: tenantId + phone prevents duplicate contacts inside one tenant
 ContactSchema.index({ tenantId: 1, phone: 1 }, { unique: true });

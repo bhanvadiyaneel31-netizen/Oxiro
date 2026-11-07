@@ -66,8 +66,12 @@ export const Header: React.FC<HeaderProps> = ({ activeView }) => {
   return (
     <header className="app-header" data-testid="app-header">
       <div className="header-left">
-        <h1 className="header-title">{metadata.title}</h1>
-        <p className="header-subtitle">{metadata.subtitle}</p>
+        {activeView !== 'templates' && (
+          <>
+            <h1 className="header-title">{metadata.title}</h1>
+            <p className="header-subtitle">{metadata.subtitle}</p>
+          </>
+        )}
       </div>
 
       <div className="header-right">

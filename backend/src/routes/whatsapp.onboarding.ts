@@ -4,6 +4,9 @@ import {
   exchangeOnboardingCode,
   getOnboardingStatus,
   checkAccountHealthController,
+  connectDeveloperTestAccountController,
+  disconnectAccountController,
+  sendTestMessageController,
 } from '../controllers/whatsappOnboarding.controller';
 import { registerPhoneNumber } from '../controllers/whatsappPhoneNumber.controller';
 
@@ -36,6 +39,27 @@ router.get('/status', getOnboardingStatus);
  * Protected: Authenticated Tenant Admin only.
  */
 router.post('/health-check', checkAccountHealthController);
+
+/**
+ * Route: POST /api/whatsapp/onboarding/connect-test-account
+ * Connects a Meta-provided WhatsApp Cloud API Developer Test Number for local end-to-end testing.
+ * Protected: Authenticated Tenant Admin only.
+ */
+router.post('/connect-test-account', connectDeveloperTestAccountController);
+
+/**
+ * Route: POST /api/whatsapp/onboarding/disconnect
+ * Disconnects active WhatsApp account and associated phone numbers for the tenant.
+ * Protected: Authenticated Tenant Admin only.
+ */
+router.post('/disconnect', disconnectAccountController);
+
+/**
+ * Route: POST /api/whatsapp/onboarding/test-send
+ * Sends an explicit test message to a verified recipient phone number.
+ * Protected: Authenticated Tenant Admin only.
+ */
+router.post('/test-send', sendTestMessageController);
 
 /**
  * Route: POST /api/whatsapp/onboarding/phone-numbers/:phoneNumberId/register

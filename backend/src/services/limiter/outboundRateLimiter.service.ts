@@ -24,6 +24,7 @@ export interface CheckRateLimitParams {
   category?: 'MARKETING' | 'UTILITY' | 'AUTHENTICATION' | string;
   idempotencyKey?: string;
   rateLimitOptions?: OutboundRateLimitOptions;
+  isWindowOpen?: boolean;
 }
 
 export interface OutboundRateLimitResult {
@@ -301,10 +302,58 @@ export class OutboundRateLimiterService {
         allowed: false,
         rule: result.rule,
         reason: result.reason,
-        isWindowOpen: true,
+        isWindowOpen: params.isWindowOpen ?? false,
         retryAfterSec: result.retryAfterSec,
       };
       throw new OutboundEligibilityError(eligibilityResult);
+    }
+  }
+
+  /**
+   * Rolls back (decrements) the contact's marketing frequency counter if provider dispatch failed.
+   * Ensures failed or unsent messages do NOT consume the contact's marketing quota.
+   */
+  public async rollbackMarketingFrequencyCap(params: {
+    tenantId: string | Types.ObjectId;
+    contactId: string | Types.ObjectId;
+    periodLabel?: string;
+    idempotencyKey?: string;
+  }): Promise<void> {
+    const tenantIdStr = String(params.tenantId);
+    const contactIdStr = String(params.contactId);
+    const periodLabel = params.periodLabel ?? this.DEFAULT_PERIOD_LABEL;
+    const freqKey = this.getFrequencyKey(tenantIdStr, contactIdStr, periodLabel);
+    const idempKey = params.idempotencyKey ? this.getIdempotencyKey(tenantIdStr, params.idempotencyKey) : '';
+
+    try {
+      const redis = getRedisClient();
+      const script = `
+        local freq_key = KEYS[1]
+        local idemp_key = KEYS[2]
+        local count = tonumber(redis.call('GET', freq_key) or '0')
+        if count > 0 then
+          local new_val = redis.call('DECR', freq_key)
+          if new_val <= 0 then
+            redis.call('DEL', freq_key)
+          end
+        end
+        if idemp_key ~= '' then
+          redis.call('DEL', idemp_key)
+        end
+        return 1
+      `;
+      await redis.eval(script, 2, freqKey, idempKey);
+      logger.info('🔄 [RateLimiter] Rolled back marketing frequency cap after dispatch failure', {
+        tenantId: tenantIdStr,
+        contactId: contactIdStr,
+        freqKey,
+      });
+    } catch (err) {
+      logger.error('❌ [RateLimiter] Failed to rollback frequency cap counter:', {
+        tenantId: tenantIdStr,
+        contactId: contactIdStr,
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 

@@ -37,13 +37,27 @@ export class WhatsAppCloudApiError extends Error {
   public statusCode?: number;
   public providerCode?: number;
   public fbtraceId?: string;
+  public subcode?: number;
+  public isNotFound?: boolean;
+  public errorData?: any;
 
-  constructor(message: string, statusCode?: number, providerCode?: number, fbtraceId?: string) {
+  constructor(
+    message: string,
+    statusCode?: number,
+    providerCode?: number,
+    fbtraceId?: string,
+    subcode?: number,
+    isNotFound?: boolean,
+    errorData?: any
+  ) {
     super(message);
     this.name = 'WhatsAppCloudApiError';
     this.statusCode = statusCode;
     this.providerCode = providerCode;
     this.fbtraceId = fbtraceId;
+    this.subcode = subcode;
+    this.isNotFound = isNotFound;
+    this.errorData = errorData;
   }
 }
 
@@ -83,9 +97,33 @@ export class WhatsAppCloudApiService {
 
   private mockHealthHandler: ((params: CheckWabaHealthParams) => Promise<WabaHealthResult>) | null = null;
   private mockTemplateCreationHandler: ((params: CreateMessageTemplateParams) => Promise<CreateMessageTemplateResult>) | null = null;
+  private mockTemplateDeletionHandler: ((params: DeleteMessageTemplateParams) => Promise<DeleteMessageTemplateResult>) | null = null;
   private mockUploadMediaHandler: ((params: UploadMediaProviderParams) => Promise<UploadMediaProviderResult>) | null = null;
   private mockMediaMetadataHandler: ((params: GetMediaMetadataParams) => Promise<MediaMetadataResult>) | null = null;
   private mockDownloadMediaHandler: ((params: DownloadMediaParams) => Promise<{ buffer: Buffer; contentType: string }>) | null = null;
+  private mockTemplateSampleMediaHandler: ((params: UploadTemplateSampleMediaParams) => Promise<UploadTemplateSampleMediaResult>) | null = null;
+
+  /**
+   * Deterministically verifies whether mock outbound transport is permitted.
+   * INVARIANT: Mock transport is strictly restricted to test mode (NODE_ENV === 'test').
+   * Neither a mock_ access token nor WHATSAPP_MOCK_OUTBOUND can independently activate
+   * mock behavior in staging, production, or development.
+   */
+  public isMockTransportActive(accessToken?: string): boolean {
+    if (process.env.NODE_ENV !== 'test') {
+      return false;
+    }
+    const isMockToken = Boolean(accessToken && typeof accessToken === 'string' && accessToken.startsWith('mock_'));
+    const isMockEnv = process.env.WHATSAPP_MOCK_OUTBOUND === 'true';
+    return isMockToken || isMockEnv;
+  }
+
+  /**
+   * INVARIANT: Injected mock handlers are strictly restricted to test mode (NODE_ENV === 'test').
+   */
+  public isTestMockInjectionAllowed(): boolean {
+    return process.env.NODE_ENV === 'test';
+  }
 
   public setMockTemplateHandler(
     handler:
@@ -95,37 +133,73 @@ export class WhatsAppCloudApiService {
         ) => Promise<{ data: MetaTemplateData[]; paging?: { next?: string } } | MetaTemplateData[]>)
       | null
   ): void {
+    if (process.env.NODE_ENV !== 'test' && handler !== null) {
+      throw new Error('Test mock handler injection is strictly forbidden outside NODE_ENV=test');
+    }
     this.mockTemplateHandler = handler;
   }
 
   public setMockHealthHandler(
     handler: ((params: CheckWabaHealthParams) => Promise<WabaHealthResult>) | null
   ): void {
+    if (process.env.NODE_ENV !== 'test' && handler !== null) {
+      throw new Error('Test mock handler injection is strictly forbidden outside NODE_ENV=test');
+    }
     this.mockHealthHandler = handler;
   }
 
   public setMockTemplateCreationHandler(
     handler: ((params: CreateMessageTemplateParams) => Promise<CreateMessageTemplateResult>) | null
   ): void {
+    if (process.env.NODE_ENV !== 'test' && handler !== null) {
+      throw new Error('Test mock handler injection is strictly forbidden outside NODE_ENV=test');
+    }
     this.mockTemplateCreationHandler = handler;
+  }
+
+  public setMockTemplateDeletionHandler(
+    handler: ((params: DeleteMessageTemplateParams) => Promise<DeleteMessageTemplateResult>) | null
+  ): void {
+    if (process.env.NODE_ENV !== 'test' && handler !== null) {
+      throw new Error('Test mock handler injection is strictly forbidden outside NODE_ENV=test');
+    }
+    this.mockTemplateDeletionHandler = handler;
   }
 
   public setMockUploadMediaHandler(
     handler: ((params: UploadMediaProviderParams) => Promise<UploadMediaProviderResult>) | null
   ): void {
+    if (process.env.NODE_ENV !== 'test' && handler !== null) {
+      throw new Error('Test mock handler injection is strictly forbidden outside NODE_ENV=test');
+    }
     this.mockUploadMediaHandler = handler;
   }
 
   public setMockMediaMetadataHandler(
     handler: ((params: GetMediaMetadataParams) => Promise<MediaMetadataResult>) | null
   ): void {
+    if (process.env.NODE_ENV !== 'test' && handler !== null) {
+      throw new Error('Test mock handler injection is strictly forbidden outside NODE_ENV=test');
+    }
     this.mockMediaMetadataHandler = handler;
   }
 
   public setMockDownloadMediaHandler(
     handler: ((params: DownloadMediaParams) => Promise<{ buffer: Buffer; contentType: string }>) | null
   ): void {
+    if (process.env.NODE_ENV !== 'test' && handler !== null) {
+      throw new Error('Test mock handler injection is strictly forbidden outside NODE_ENV=test');
+    }
     this.mockDownloadMediaHandler = handler;
+  }
+
+  public setMockTemplateSampleMediaHandler(
+    handler: ((params: UploadTemplateSampleMediaParams) => Promise<UploadTemplateSampleMediaResult>) | null
+  ): void {
+    if (process.env.NODE_ENV !== 'test' && handler !== null) {
+      throw new Error('Test mock handler injection is strictly forbidden outside NODE_ENV=test');
+    }
+    this.mockTemplateSampleMediaHandler = handler;
   }
 
   /**
@@ -164,8 +238,8 @@ export class WhatsAppCloudApiService {
       throw new WhatsAppCloudApiError('Message text body cannot be empty', 400);
     }
 
-    // Support simulated mode in dev when using mock token or WHATSAPP_MOCK_OUTBOUND=true
-    if (accessToken.startsWith('mock_') || process.env.WHATSAPP_MOCK_OUTBOUND === 'true') {
+    // Support simulated mode strictly restricted to test mode (NODE_ENV === 'test')
+    if (this.isMockTransportActive(accessToken)) {
       const mockMessageId = `wamid.outbound_mock_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
       logger.info(`[WhatsAppCloudApi] Simulated outbound send for recipient ${to} (Mock ID: ${mockMessageId})`);
       return {
@@ -321,8 +395,8 @@ export class WhatsAppCloudApiService {
       }
     }
 
-    // Support simulated mode in dev/test when using mock token or WHATSAPP_MOCK_OUTBOUND=true
-    if (accessToken.startsWith('mock_') || process.env.WHATSAPP_MOCK_OUTBOUND === 'true') {
+    // Support simulated mode strictly restricted to test mode (NODE_ENV === 'test')
+    if (this.isMockTransportActive(accessToken)) {
       const mockMessageId = `wamid.outbound_interactive_mock_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
       logger.info(`[WhatsAppCloudApi] Simulated outbound interactive button message for recipient ${to} (Mock ID: ${mockMessageId})`);
       return {
@@ -469,8 +543,8 @@ export class WhatsAppCloudApiService {
 
     const normalizedType = type.toLowerCase() as 'image' | 'video' | 'audio' | 'document';
 
-    // Support simulated mode in dev when using mock token or WHATSAPP_MOCK_OUTBOUND=true
-    if (accessToken.startsWith('mock_') || process.env.WHATSAPP_MOCK_OUTBOUND === 'true') {
+    // Support simulated mode strictly restricted to test mode (NODE_ENV === 'test')
+    if (this.isMockTransportActive(accessToken)) {
       const mockMessageId = `wamid.outbound_mock_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
       logger.info(`[WhatsAppCloudApi] Simulated outbound ${normalizedType} send for recipient ${to} (Mock ID: ${mockMessageId})`);
       return {
@@ -604,11 +678,11 @@ export class WhatsAppCloudApiService {
       throw new WhatsAppCloudApiError('MIME type must be provided for media upload', 400);
     }
 
-    if (this.mockUploadMediaHandler) {
+    if (this.mockUploadMediaHandler && this.isTestMockInjectionAllowed()) {
       return await this.mockUploadMediaHandler({ ...params, fileBuffer });
     }
 
-    if (accessToken.startsWith('mock_') || process.env.WHATSAPP_MOCK_OUTBOUND === 'true') {
+    if (this.isMockTransportActive(accessToken)) {
       const mockMediaId = `wamid.media_mock_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
       logger.info(`[WhatsAppCloudApi] Simulated media upload (${filename || 'file'}, ${mimeType}) -> Mock ID: ${mockMediaId}`);
       return { mediaId: mockMediaId };
@@ -677,6 +751,149 @@ export class WhatsAppCloudApiService {
   }
 
   /**
+   * Uploads sample media for a message template using Meta's Resumable Upload API.
+   * Step 1: POST https://graph.facebook.com/{version}/{appId}/uploads
+   * Step 2: POST https://graph.facebook.com/{version}/{uploadSessionId}
+   * Returns: { headerHandle: response.h }
+   */
+  public async uploadTemplateSampleMedia(
+    params: UploadTemplateSampleMediaParams
+  ): Promise<UploadTemplateSampleMediaResult> {
+    this.callCount++;
+    const { accessToken, filename, mimeType, fileBuffer } = params;
+
+    if (!accessToken || typeof accessToken !== 'string') {
+      throw new WhatsAppCloudApiError('Invalid or missing accessToken', 400);
+    }
+    if (!fileBuffer || !Buffer.isBuffer(fileBuffer) || fileBuffer.length === 0) {
+      throw new WhatsAppCloudApiError('File buffer cannot be empty', 400);
+    }
+    if (!mimeType || typeof mimeType !== 'string') {
+      throw new WhatsAppCloudApiError('MIME type must be provided for template sample media upload', 400);
+    }
+
+    if (this.mockTemplateSampleMediaHandler && this.isTestMockInjectionAllowed()) {
+      return await this.mockTemplateSampleMediaHandler(params);
+    }
+
+    if (this.isMockTransportActive(accessToken)) {
+      const mockHandle = `4::mock_header_handle_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+      logger.info(
+        `[WhatsAppCloudApi] Simulated template sample upload (${filename || 'file'}, ${mimeType}) -> Handle: ${mockHandle}`
+      );
+      return { headerHandle: mockHandle };
+    }
+
+    const version = this.getGraphApiVersion();
+    const appId = params.appId || process.env.META_APP_ID;
+    if (!appId) {
+      throw new WhatsAppCloudApiError('META_APP_ID is required to create a resumable upload session with Meta', 400);
+    }
+
+    // 1. Create Resumable Upload Session
+    const sessionUrl = `https://graph.facebook.com/${version}/${appId}/uploads`;
+    let sessionRes: Response;
+    try {
+      sessionRes = await fetch(sessionUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          file_name: filename || 'attachment',
+          file_length: fileBuffer.length,
+          file_type: mimeType,
+        }),
+        signal: AbortSignal.timeout(30000),
+      });
+    } catch (networkErr: unknown) {
+      const errMsg = networkErr instanceof Error ? networkErr.message : String(networkErr);
+      logger.error(`[WhatsAppCloudApi] Network failure creating upload session: ${this.sanitize(errMsg)}`);
+      throw new WhatsAppCloudApiError(`Network error communicating with WhatsApp Cloud API: ${this.sanitize(errMsg)}`, 502);
+    }
+
+    let sessionData: any;
+    try {
+      sessionData = await sessionRes.json();
+    } catch {
+      throw new WhatsAppCloudApiError(
+        `Invalid JSON response from WhatsApp Cloud API upload session (HTTP ${sessionRes.status})`,
+        502
+      );
+    }
+
+    if (!sessionRes.ok || sessionData?.error) {
+      const errorObj = sessionData?.error || {};
+      const errorMessage = errorObj.message || `Graph API returned HTTP ${sessionRes.status}`;
+      logger.error(`[WhatsAppCloudApi] Meta Cloud API Upload Session Error (HTTP ${sessionRes.status})`, {
+        code: errorObj.code,
+        message: this.sanitize(errorMessage),
+      });
+      throw new WhatsAppCloudApiError(
+        `Meta upload session error: ${this.sanitize(errorMessage)}`,
+        sessionRes.status,
+        errorObj.code,
+        errorObj.fbtrace_id
+      );
+    }
+
+    const uploadSessionId = sessionData.id;
+    if (!uploadSessionId) {
+      throw new WhatsAppCloudApiError('Meta upload session response did not contain an upload session ID', 502);
+    }
+
+    // 2. Upload Binary File to the Session
+    const uploadUrl = `https://graph.facebook.com/${version}/${uploadSessionId}`;
+    let uploadRes: Response;
+    try {
+      uploadRes = await fetch(uploadUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `OAuth ${accessToken}`,
+          file_offset: '0',
+          'Content-Type': mimeType,
+        },
+        body: fileBuffer,
+        signal: AbortSignal.timeout(60000),
+      });
+    } catch (networkErr: unknown) {
+      const errMsg = networkErr instanceof Error ? networkErr.message : String(networkErr);
+      logger.error(`[WhatsAppCloudApi] Network failure uploading binary to session: ${this.sanitize(errMsg)}`);
+      throw new WhatsAppCloudApiError(`Network error uploading file to Meta: ${this.sanitize(errMsg)}`, 502);
+    }
+
+    let uploadData: any;
+    try {
+      uploadData = await uploadRes.json();
+    } catch {
+      throw new WhatsAppCloudApiError(`Invalid JSON response from Meta file upload (HTTP ${uploadRes.status})`, 502);
+    }
+
+    if (!uploadRes.ok || uploadData?.error) {
+      const errorObj = uploadData?.error || {};
+      const errorMessage = errorObj.message || `Graph API returned HTTP ${uploadRes.status}`;
+      logger.error(`[WhatsAppCloudApi] Meta Cloud API Binary Upload Error (HTTP ${uploadRes.status})`, {
+        code: errorObj.code,
+        message: this.sanitize(errorMessage),
+      });
+      throw new WhatsAppCloudApiError(
+        `Meta binary upload error: ${this.sanitize(errorMessage)}`,
+        uploadRes.status,
+        errorObj.code,
+        errorObj.fbtrace_id
+      );
+    }
+
+    const headerHandle = uploadData.h;
+    if (!headerHandle) {
+      throw new WhatsAppCloudApiError('Meta upload response did not contain a header_handle ("h")', 502);
+    }
+
+    return { headerHandle };
+  }
+
+  /**
    * Retrieves media metadata (temporary download URL) from Meta Graph API.
    * Endpoint: GET https://graph.facebook.com/{version}/{media_id}
    */
@@ -691,11 +908,14 @@ export class WhatsAppCloudApiService {
       throw new WhatsAppCloudApiError('Invalid or missing accessToken', 400);
     }
 
-    if (this.mockMediaMetadataHandler) {
+    if (this.mockMediaMetadataHandler && this.isTestMockInjectionAllowed()) {
       return await this.mockMediaMetadataHandler(params);
     }
 
-    if (accessToken.startsWith('mock_') || process.env.WHATSAPP_MOCK_OUTBOUND === 'true') {
+    if (this.isMockTransportActive(accessToken)) {
+      if (mediaId.includes('expired') || mediaId.includes('not_found') || mediaId.includes('unverified_media')) {
+        throw new WhatsAppCloudApiError('Media ID has expired or does not exist on WhatsApp Cloud API', 404);
+      }
       logger.info(`[WhatsAppCloudApi] Simulated getMediaMetadata for mediaId: ${mediaId}`);
       return {
         id: mediaId,
@@ -835,11 +1055,11 @@ export class WhatsAppCloudApiService {
     // SSRF Guard: strictly validate initial download URL
     this.validateMediaDownloadUrl(url);
 
-    if (this.mockDownloadMediaHandler) {
+    if (this.mockDownloadMediaHandler && this.isTestMockInjectionAllowed()) {
       return await this.mockDownloadMediaHandler(params);
     }
 
-    if (accessToken.startsWith('mock_') || process.env.WHATSAPP_MOCK_OUTBOUND === 'true') {
+    if (this.isMockTransportActive(accessToken)) {
       logger.info(`[WhatsAppCloudApi] Simulated downloadMedia for URL: ${url}`);
       return {
         buffer: Buffer.from('MOCK_MEDIA_BINARY_PAYLOAD'),
@@ -982,7 +1202,7 @@ export class WhatsAppCloudApiService {
     }
 
     // 1. Check custom mock handler for unit and security tests
-    if (this.mockTemplateHandler) {
+    if (this.mockTemplateHandler && this.isTestMockInjectionAllowed()) {
       const allMockTemplates: MetaTemplateData[] = [];
       let currentMockUrl: string | undefined = undefined;
       let pageCount = 0;
@@ -1017,10 +1237,10 @@ export class WhatsAppCloudApiService {
       return allMockTemplates;
     }
 
-    // 2. Support simulated mock mode in dev when using mock token or WHATSAPP_MOCK_OUTBOUND=true
-    if (accessToken.startsWith('mock_') || process.env.WHATSAPP_MOCK_OUTBOUND === 'true') {
+    // 2. Support simulated mock mode strictly restricted to test mode (NODE_ENV === 'test')
+    if (this.isMockTransportActive(accessToken)) {
       logger.info(`[WhatsAppCloudApi] Simulated template list retrieval for WABA: ${wabaId}`);
-      return [
+      let mockList: MetaTemplateData[] = [
         {
           id: 'mock_meta_tpl_001',
           name: 'order_update',
@@ -1088,11 +1308,20 @@ export class WhatsAppCloudApiService {
           ],
         },
       ];
+
+      if (params.name) {
+        mockList = mockList.filter((t) => t.name.toLowerCase() === params.name!.toLowerCase());
+      }
+
+      return mockList;
     }
 
     // 3. Real Meta Graph API call with complete pagination
     const version = this.getGraphApiVersion();
     let currentUrl: string | null = `https://graph.facebook.com/${version}/${wabaId}/message_templates?limit=${limit}&fields=id,name,status,category,language,components,quality_score,rejected_reason`;
+    if (params.name) {
+      currentUrl += `&name=${encodeURIComponent(params.name)}`;
+    }
     const allTemplates: MetaTemplateData[] = [];
     let pageCount = 0;
     const maxPages = 50;
@@ -1199,8 +1428,8 @@ export class WhatsAppCloudApiService {
       throw new WhatsAppCloudApiError('Invalid or missing languageCode', 400);
     }
 
-    // Support simulated mode in dev when using mock token or WHATSAPP_MOCK_OUTBOUND=true
-    if (accessToken.startsWith('mock_') || process.env.WHATSAPP_MOCK_OUTBOUND === 'true') {
+    // Support simulated mode strictly restricted to test mode (NODE_ENV === 'test')
+    if (this.isMockTransportActive(accessToken)) {
       const mockMessageId = `wamid.outbound_mock_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
       logger.info(`[WhatsAppCloudApi] Simulated outbound template "${templateName}" (${languageCode}) send for recipient ${to} (Mock ID: ${mockMessageId})`);
       return {
@@ -1230,6 +1459,41 @@ export class WhatsAppCloudApiService {
           },
         ],
       });
+    } else if (params.headerVideo && (params.headerVideo.id || params.headerVideo.link)) {
+      const videoParam: Record<string, string> = {};
+      if (params.headerVideo.id) {
+        videoParam.id = params.headerVideo.id;
+      } else if (params.headerVideo.link) {
+        videoParam.link = params.headerVideo.link;
+      }
+      components.push({
+        type: 'header',
+        parameters: [
+          {
+            type: 'video',
+            video: videoParam,
+          },
+        ],
+      });
+    } else if (params.headerDocument && (params.headerDocument.id || params.headerDocument.link)) {
+      const docParam: Record<string, string> = {};
+      if (params.headerDocument.id) {
+        docParam.id = params.headerDocument.id;
+      } else if (params.headerDocument.link) {
+        docParam.link = params.headerDocument.link;
+      }
+      if (params.headerDocument.filename) {
+        docParam.filename = params.headerDocument.filename;
+      }
+      components.push({
+        type: 'header',
+        parameters: [
+          {
+            type: 'document',
+            document: docParam,
+          },
+        ],
+      });
     }
 
     if (Array.isArray(parameters) && parameters.length > 0) {
@@ -1239,6 +1503,64 @@ export class WhatsAppCloudApiService {
           type: 'text',
           text: String(param),
         })),
+      });
+    }
+
+    if (params.limitedTimeOffer && typeof params.limitedTimeOffer.expirationTimeMs === 'number') {
+      components.push({
+        type: 'limited_time_offer',
+        parameters: [
+          {
+            type: 'limited_time_offer',
+            limited_time_offer: {
+              expiration_time_ms: params.limitedTimeOffer.expirationTimeMs,
+            },
+          },
+        ],
+      });
+    }
+
+    if (Array.isArray(params.buttons) && params.buttons.length > 0) {
+      params.buttons.forEach((btn, btnIdx) => {
+        const subType = (btn.subType || btn.type || '').toLowerCase();
+        const indexStr = String(btn.index !== undefined ? btn.index : btnIdx);
+        if (subType === 'copy_code') {
+          components.push({
+            type: 'button',
+            sub_type: 'copy_code',
+            index: indexStr,
+            parameters: [
+              {
+                type: 'coupon_code',
+                coupon_code: btn.couponCode || '',
+              },
+            ],
+          });
+        } else if (subType === 'quick_reply') {
+          components.push({
+            type: 'button',
+            sub_type: 'quick_reply',
+            index: indexStr,
+            parameters: [
+              {
+                type: 'payload',
+                payload: btn.payload || '',
+              },
+            ],
+          });
+        } else if (subType === 'url') {
+          components.push({
+            type: 'button',
+            sub_type: 'url',
+            index: indexStr,
+            parameters: [
+              {
+                type: 'text',
+                text: btn.text || btn.payload || '',
+              },
+            ],
+          });
+        }
       });
     }
 
@@ -1260,6 +1582,22 @@ export class WhatsAppCloudApiService {
               {
                 type: 'image',
                 image: imageParam,
+              },
+            ],
+          });
+        } else if (card.headerVideo && (card.headerVideo.id || card.headerVideo.link)) {
+          const videoParam: Record<string, string> = {};
+          if (card.headerVideo.id) {
+            videoParam.id = card.headerVideo.id;
+          } else if (card.headerVideo.link) {
+            videoParam.link = card.headerVideo.link;
+          }
+          cardComponents.push({
+            type: 'header',
+            parameters: [
+              {
+                type: 'video',
+                video: videoParam,
               },
             ],
           });
@@ -1430,12 +1768,12 @@ export class WhatsAppCloudApiService {
     }
 
     // 1. Custom mock health handler check (for deterministic testing)
-    if (this.mockHealthHandler) {
+    if (this.mockHealthHandler && this.isTestMockInjectionAllowed()) {
       return await this.mockHealthHandler(params);
     }
 
-    // 2. Simulated mock mode in dev/test or when using mock tokens
-    if (accessToken.startsWith('mock_') || process.env.WHATSAPP_MOCK_OUTBOUND === 'true') {
+    // 2. Simulated mock mode strictly restricted to test mode (NODE_ENV === 'test')
+    if (this.isMockTransportActive(accessToken)) {
       if (accessToken.includes('expired')) {
         return {
           valid: false,
@@ -1602,6 +1940,195 @@ export class WhatsAppCloudApiService {
   }
 
   /**
+   * Verifies accessibility and quality of a WhatsApp Business Phone Number ID.
+   * Endpoint: GET https://graph.facebook.com/{version}/{phoneNumberId}?fields=id,display_phone_number,verified_name,quality_rating,code_verification_status
+   */
+  public async checkPhoneNumberHealth(params: CheckPhoneNumberHealthParams): Promise<PhoneNumberHealthResult> {
+    this.callCount++;
+    const { phoneNumberId, accessToken } = params;
+
+    if (!phoneNumberId || typeof phoneNumberId !== 'string') {
+      return {
+        valid: false,
+        error: {
+          code: 400,
+          message: 'Invalid or missing phoneNumberId',
+          isTransient: false,
+          authErrorCode: 'INVALID_PHONE_NUMBER_ID',
+        },
+      };
+    }
+
+    if (!accessToken || typeof accessToken !== 'string') {
+      return {
+        valid: false,
+        error: {
+          code: 400,
+          message: 'Invalid or missing accessToken',
+          isTransient: false,
+          authErrorCode: 'MISSING_ACCESS_TOKEN',
+        },
+      };
+    }
+
+    if (this.isMockTransportActive(accessToken)) {
+      if (accessToken.includes('expired') || accessToken.includes('revoked') || accessToken.includes('invalid')) {
+        return {
+          valid: false,
+          error: {
+            code: 190,
+            message: 'Error validating access token: Invalid or expired token',
+            isTransient: false,
+            authErrorCode: 'TOKEN_INVALID',
+          },
+        };
+      }
+      return {
+        valid: true,
+        details: {
+          id: phoneNumberId,
+          displayPhoneNumber: '+1 555-0199',
+          verifiedName: 'Test Verified Business',
+          qualityRating: 'GREEN',
+          codeVerificationStatus: 'VERIFIED',
+        },
+      };
+    }
+
+    const version = this.getGraphApiVersion();
+    const url = `https://graph.facebook.com/${version}/${phoneNumberId}?fields=id,display_phone_number,verified_name,quality_rating,code_verification_status`;
+
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+        signal: AbortSignal.timeout(10000),
+      });
+    } catch (networkErr: unknown) {
+      const errMsg = networkErr instanceof Error ? networkErr.message : String(networkErr);
+      logger.error(`[WhatsAppCloudApi] Network error checking phone number health: ${this.sanitize(errMsg)}`);
+      return {
+        valid: false,
+        error: {
+          message: `Network error connecting to Meta: ${this.sanitize(errMsg)}`,
+          isTransient: true,
+          authErrorCode: 'TRANSIENT_NETWORK_ERROR',
+        },
+      };
+    }
+
+    let responseData: any;
+    try {
+      responseData = await response.json();
+    } catch {
+      return {
+        valid: false,
+        error: {
+          code: response.status,
+          message: `Non-JSON response from Meta (HTTP ${response.status})`,
+          isTransient: response.status >= 500,
+          authErrorCode: response.status >= 500 ? 'TRANSIENT_PROVIDER_ERROR' : 'PROVIDER_ERROR',
+        },
+      };
+    }
+
+    if (!response.ok || responseData?.error) {
+      const errorObj = responseData?.error || {};
+      const code = errorObj.code || response.status;
+      const rawMessage = errorObj.message || `Graph API returned HTTP ${response.status}`;
+      return {
+        valid: false,
+        error: {
+          code,
+          message: this.sanitize(rawMessage),
+          isTransient: response.status >= 500 || [4, 17, 32, 613, 80007].includes(code),
+          authErrorCode: code === 190 ? 'TOKEN_INVALID' : 'PROVIDER_ERROR',
+        },
+      };
+    }
+
+    return {
+      valid: true,
+      details: {
+        id: responseData.id || phoneNumberId,
+        displayPhoneNumber: responseData.display_phone_number,
+        verifiedName: responseData.verified_name,
+        qualityRating: responseData.quality_rating,
+        codeVerificationStatus: responseData.code_verification_status,
+      },
+    };
+  }
+
+  /**
+   * Verifies webhook subscription state for a WhatsApp Business Account.
+   * Endpoint: GET https://graph.facebook.com/{version}/{waba_id}/subscribed_apps
+   */
+  public async checkWebhookSubscription(params: CheckWebhookSubscriptionParams): Promise<WebhookSubscriptionResult> {
+    this.callCount++;
+    const { wabaId, accessToken } = params;
+
+    if (!wabaId || !accessToken) {
+      return { valid: false, error: { message: 'Missing parameters', isTransient: false } };
+    }
+
+    if (this.isMockTransportActive(accessToken)) {
+      return { valid: true, isSubscribed: true };
+    }
+
+    const version = this.getGraphApiVersion();
+    const url = `https://graph.facebook.com/${version}/${wabaId}/subscribed_apps`;
+
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+        signal: AbortSignal.timeout(10000),
+      });
+    } catch (networkErr: unknown) {
+      const errMsg = networkErr instanceof Error ? networkErr.message : String(networkErr);
+      return {
+        valid: false,
+        error: {
+          message: `Network error connecting to Meta: ${this.sanitize(errMsg)}`,
+          isTransient: true,
+          authErrorCode: 'TRANSIENT_NETWORK_ERROR',
+        },
+      };
+    }
+
+    let responseData: any;
+    try {
+      responseData = await response.json();
+    } catch {
+      return { valid: false, error: { message: 'Non-JSON response from Meta', isTransient: response.status >= 500 } };
+    }
+
+    if (!response.ok || responseData?.error) {
+      const errorObj = responseData?.error || {};
+      return {
+        valid: false,
+        error: {
+          code: errorObj.code || response.status,
+          message: this.sanitize(errorObj.message || `Graph API returned HTTP ${response.status}`),
+          isTransient: response.status >= 500,
+        },
+      };
+    }
+
+    const apps = Array.isArray(responseData?.data) ? responseData.data : [];
+    return {
+      valid: true,
+      isSubscribed: apps.length > 0,
+    };
+  }
+
+  /**
    * Submits a new WhatsApp message template to Meta WhatsApp Business Platform for review.
    * Endpoint: POST https://graph.facebook.com/{version}/{waba_id}/message_templates
    */
@@ -1624,12 +2151,12 @@ export class WhatsAppCloudApiService {
     }
 
     // 1. Custom mock handler check (for deterministic testing)
-    if (this.mockTemplateCreationHandler) {
+    if (this.mockTemplateCreationHandler && this.isTestMockInjectionAllowed()) {
       return await this.mockTemplateCreationHandler(params);
     }
 
-    // 2. Simulated mock mode in dev/test or when using mock tokens
-    if (accessToken.startsWith('mock_') || process.env.WHATSAPP_MOCK_OUTBOUND === 'true') {
+    // 2. Simulated mock mode strictly restricted to test mode (NODE_ENV === 'test')
+    if (this.isMockTransportActive(accessToken)) {
       if (name.includes('err_duplicate') || accessToken.includes('err_duplicate')) {
         throw new WhatsAppCloudApiError(
           'Meta API error: Template with this name and language already exists (#100)',
@@ -1751,6 +2278,234 @@ export class WhatsAppCloudApiService {
       category: responseData.category || category,
     };
   }
+
+  /**
+   * Deletes a WhatsApp message template from Meta WhatsApp Business Platform.
+   * Endpoint: DELETE https://graph.facebook.com/{version}/{waba_id}/message_templates?name={name}&hsm_id={hsm_id}
+   */
+  public async deleteMessageTemplate(
+    params: DeleteMessageTemplateParams
+  ): Promise<DeleteMessageTemplateResult> {
+    this.callCount++;
+    const { wabaId, accessToken, name, templateId } = params;
+
+    if (!wabaId || typeof wabaId !== 'string') {
+      throw new WhatsAppCloudApiError('Invalid or missing wabaId', 400);
+    }
+
+    if (!accessToken || typeof accessToken !== 'string') {
+      throw new WhatsAppCloudApiError('Invalid or missing accessToken', 400);
+    }
+
+    if (!name || typeof name !== 'string') {
+      throw new WhatsAppCloudApiError('Invalid or missing template name', 400);
+    }
+
+    // 1. Custom mock handler check (for deterministic testing)
+    if (this.mockTemplateDeletionHandler && this.isTestMockInjectionAllowed()) {
+      return await this.mockTemplateDeletionHandler(params);
+    }
+
+    // 2. Simulated mock mode strictly restricted to test mode (NODE_ENV === 'test')
+    if (this.isMockTransportActive(accessToken)) {
+      if (name.includes('err_not_found') || accessToken.includes('err_not_found')) {
+        throw new WhatsAppCloudApiError(
+          'Meta API error: Template not found (#100)',
+          404,
+          100,
+          undefined,
+          33,
+          true
+        );
+      }
+      if (name.includes('err_waba_perm') || accessToken.includes('err_waba_perm')) {
+        throw new WhatsAppCloudApiError(
+          'Meta WhatsApp Cloud API error: (#100) Need permission on either WhatsApp Business Account or owner/shared business.',
+          403,
+          100
+        );
+      }
+      if (name.includes('err_perm') || accessToken.includes('err_perm')) {
+        throw new WhatsAppCloudApiError(
+          'Meta API error: Permission denied (#200)',
+          403,
+          200
+        );
+      }
+      if (name.includes('err_expired') || accessToken.includes('err_expired')) {
+        throw new WhatsAppCloudApiError(
+          'Meta WhatsApp Cloud API error: (#190) Error validating access token: Session has expired.',
+          401,
+          190,
+          undefined,
+          463
+        );
+      }
+      if (name.includes('err_timeout') || accessToken.includes('err_timeout')) {
+        throw new WhatsAppCloudApiError(
+          'Network error communicating with WhatsApp Cloud API: Request timed out',
+          504
+        );
+      }
+
+      logger.info(
+        `[WhatsAppCloudApi] Simulated template deletion "${name}" (hsm_id: ${templateId || 'all'}) for WABA: ${wabaId}`
+      );
+      return { success: true };
+    }
+
+    // 3. Real Meta Graph API call
+    const version = this.getGraphApiVersion();
+    const url = new URL(`https://graph.facebook.com/${version}/${encodeURIComponent(wabaId)}/message_templates`);
+    url.searchParams.set('name', name);
+    if (templateId) {
+      url.searchParams.set('hsm_id', templateId);
+    }
+
+    let response: Response;
+    try {
+      response = await fetch(url.toString(), {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+        signal: AbortSignal.timeout(15000), // 15-second timeout
+      });
+    } catch (networkErr: unknown) {
+      const errMsg = networkErr instanceof Error ? networkErr.message : String(networkErr);
+      const isTimeout = errMsg.toLowerCase().includes('time') || errMsg.toLowerCase().includes('abort');
+      logger.error(`[WhatsAppCloudApi] Network failure deleting template: ${this.sanitize(errMsg)}`);
+      throw new WhatsAppCloudApiError(
+        `Network error communicating with WhatsApp Cloud API: ${this.sanitize(errMsg)}`,
+        isTimeout ? 504 : 502
+      );
+    }
+
+    let responseData: any;
+    try {
+      responseData = await response.json();
+    } catch {
+      logger.error(`[WhatsAppCloudApi] Failed to parse template deletion response as JSON: HTTP ${response.status}`);
+      throw new WhatsAppCloudApiError(
+        `Invalid JSON response from WhatsApp Cloud API (HTTP ${response.status})`,
+        502
+      );
+    }
+
+    if (!response.ok || responseData?.error) {
+      const errorObj = responseData?.error || {};
+      const errorMessage = errorObj.message || `Graph API returned HTTP ${response.status}`;
+      const errorCode = errorObj.code || response.status;
+      const errorSubcode = errorObj.error_subcode;
+      const fbtraceId = errorObj.fbtrace_id;
+
+      const isNotFound =
+        response.status === 404 ||
+        errorSubcode === 33 ||
+        errorMessage.toLowerCase().includes('not found') ||
+        errorMessage.toLowerCase().includes('does not exist') ||
+        errorMessage.toLowerCase().includes('unsupported delete request');
+
+      logger.error(`[WhatsAppCloudApi] Meta Cloud API Template Deletion Error (HTTP ${response.status})`, {
+        code: errorCode,
+        subcode: errorSubcode,
+        message: this.sanitize(errorMessage),
+        fbtrace_id: fbtraceId,
+      });
+
+      throw new WhatsAppCloudApiError(
+        `Meta WhatsApp Cloud API error: ${this.sanitize(errorMessage)}`,
+        response.status,
+        errorCode,
+        fbtraceId,
+        errorSubcode,
+        isNotFound,
+        errorObj
+      );
+    }
+
+    return {
+      success: responseData?.success === true || response.status === 200,
+    };
+  }
+
+  /**
+   * Retrieves effective granted OAuth permissions for a Meta access token.
+   * Endpoint: GET https://graph.facebook.com/{version}/me/permissions
+   */
+  public async getTokenPermissions(accessToken: string): Promise<string[]> {
+    this.callCount++;
+    if (!accessToken || typeof accessToken !== 'string') {
+      throw new WhatsAppCloudApiError('Invalid or missing accessToken', 400);
+    }
+
+    if (this.isMockTransportActive(accessToken)) {
+      if (accessToken.includes('missing_perm')) {
+        return ['whatsapp_business_messaging'];
+      }
+      return ['whatsapp_business_management', 'whatsapp_business_messaging'];
+    }
+
+    const version = this.getGraphApiVersion();
+    const url = `https://graph.facebook.com/${version}/me/permissions`;
+
+    try {
+      const response = await fetch(url, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(10000),
+      });
+
+      if (!response.ok) {
+        throw new WhatsAppCloudApiError(`Failed to fetch permissions: HTTP ${response.status}`, response.status);
+      }
+
+      const data: any = await response.json();
+      if (!Array.isArray(data?.data)) {
+        return [];
+      }
+
+      return data.data
+        .filter((p: any) => p.status === 'granted')
+        .map((p: any) => String(p.permission));
+    } catch (err: any) {
+      if (err instanceof WhatsAppCloudApiError) throw err;
+      throw new WhatsAppCloudApiError(`Error checking permissions: ${this.sanitize(err.message)}`, 502);
+    }
+  }
+
+  /**
+   * Verifies access to a specific WhatsApp Business Account (WABA).
+   * Checks whether the access token can read the WABA's details.
+   */
+  public async verifyWabaAccess(
+    wabaId: string,
+    accessToken: string
+  ): Promise<{ hasAccess: boolean; details?: any; error?: string }> {
+    try {
+      const health = await this.checkWabaHealth({ wabaId, accessToken });
+      return {
+        hasAccess: health.valid,
+        details: health.details,
+        error: health.error?.message,
+      };
+    } catch (err: any) {
+      return {
+        hasAccess: false,
+        error: err.message,
+      };
+    }
+  }
+}
+
+export interface DeleteMessageTemplateParams {
+  wabaId: string;
+  accessToken: string;
+  name: string;
+  templateId?: string;
+}
+
+export interface DeleteMessageTemplateResult {
+  success: boolean;
 }
 
 export interface UploadMediaProviderParams {
@@ -1821,11 +2576,16 @@ export interface GetMessageTemplatesProviderParams {
   wabaId: string;
   accessToken: string;
   limit?: number;
+  name?: string;
 }
 
 export interface CarouselCardProviderParam {
   cardIndex: number;
   headerImage?: {
+    link?: string;
+    id?: string;
+  };
+  headerVideo?: {
     link?: string;
     id?: string;
   };
@@ -1850,7 +2610,27 @@ export interface SendTemplateMessageProviderParams {
     link?: string;
     id?: string;
   };
+  headerVideo?: {
+    link?: string;
+    id?: string;
+  };
+  headerDocument?: {
+    link?: string;
+    id?: string;
+    filename?: string;
+  };
   carouselCards?: CarouselCardProviderParam[];
+  limitedTimeOffer?: {
+    expirationTimeMs?: number;
+  };
+  buttons?: Array<{
+    type?: string;
+    subType?: string;
+    index?: number | string;
+    couponCode?: string;
+    payload?: string;
+    text?: string;
+  }>;
   context?: {
     message_id: string;
   };
@@ -1879,6 +2659,48 @@ export interface WabaHealthResult {
   };
 }
 
+export interface CheckPhoneNumberHealthParams {
+  phoneNumberId: string;
+  accessToken: string;
+}
+
+export interface PhoneNumberHealthResult {
+  valid: boolean;
+  details?: {
+    id: string;
+    displayPhoneNumber?: string;
+    verifiedName?: string;
+    qualityRating?: string;
+    codeVerificationStatus?: string;
+  };
+  error?: {
+    code?: number;
+    subcode?: number;
+    message: string;
+    isTransient: boolean;
+    authErrorCode?: string;
+  };
+}
+
+export interface CheckWebhookSubscriptionParams {
+  wabaId: string;
+  accessToken: string;
+}
+
+export interface WebhookSubscriptionResult {
+  valid: boolean;
+  isSubscribed?: boolean;
+  subscribed?: boolean;
+  subscribedAppsCount?: number;
+  error?: {
+    code?: number;
+    subcode?: number;
+    message: string;
+    isTransient: boolean;
+    authErrorCode?: string;
+  };
+}
+
 export interface CreateMessageTemplateParams {
   wabaId: string;
   accessToken: string;
@@ -1892,6 +2714,19 @@ export interface CreateMessageTemplateResult {
   id: string;
   status: string;
   category?: string;
+}
+
+export interface UploadTemplateSampleMediaParams {
+  wabaId?: string;
+  appId?: string;
+  accessToken: string;
+  filename: string;
+  mimeType: string;
+  fileBuffer: Buffer;
+}
+
+export interface UploadTemplateSampleMediaResult {
+  headerHandle: string;
 }
 
 export const whatsappCloudApiService = new WhatsAppCloudApiService();

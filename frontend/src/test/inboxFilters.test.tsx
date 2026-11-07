@@ -432,10 +432,9 @@ describe('Chats Package 3 — Server-Side Search and Multi-Filter Dropdowns', ()
     await waitFor(() => {
       expect(api.inbox.getFilterOptions).toHaveBeenCalledTimes(1);
       expect(api.inbox.listConversations).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('Suresh Patel')).toBeInTheDocument();
+      expect(screen.getByText('Neha Sharma')).toBeInTheDocument();
     });
-
-    expect(screen.getByText('Suresh Patel')).toBeInTheDocument();
-    expect(screen.getByText('Neha Sharma')).toBeInTheDocument();
   });
 
   it('10. TeamInbox resets pagination cursor when search or filter changes', async () => {

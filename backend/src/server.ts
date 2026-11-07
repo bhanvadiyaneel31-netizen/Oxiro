@@ -21,11 +21,13 @@ import autoReplyRoutes from './routes/autoReply.routes';
 import analyticsRoutes from './routes/analytics.routes';
 import billingRoutes from './routes/billing.routes';
 import interactiveExperienceRoutes from './routes/interactiveExperience.routes';
+import publicApiRoutes from './routes/publicApi.routes';
 import { authenticate, requireRole } from './middleware/auth.middleware';
+import { authenticatePublicApiKey } from './middleware/publicApiAuth.middleware';
 import { logger } from './utils/logger';
 import mongoose from 'mongoose';
-import { connectDatabase, disconnectDatabase, verifyTransactionTopology } from './config/database';
-import { getRedisClient, closeRedis } from './config/redis';
+import { connectDatabase, disconnectDatabase, verifyTransactionTopology, getDatabaseStatus } from './config/database';
+import { getRedisClient, ensureAllRedisResourcesReady, closeRedis, isRedisConnected, getRedisStatus } from './config/redis';
 import { getOutboundQueue, closeOutboundQueue } from './queues/outbound.queue';
 import { getOutboundWorker, closeOutboundWorker } from './workers/outbound.worker';
 import { getCampaignSchedulerQueue, closeCampaignSchedulerQueue } from './queues/campaignScheduler.queue';
@@ -36,6 +38,7 @@ import { webhookReconciliationService } from './services/webhook/webhookReconcil
 import { campaignReconciliationService } from './services/campaign/campaignReconciliation.service';
 import { validateEnvironment } from './config/env';
 import { ensureTemplateIndexes } from './models/Template';
+
 
 // 1. Initialize environment variables from .env
 dotenv.config();
@@ -66,7 +69,16 @@ app.use(
 );
 app.use(express.urlencoded({ extended: true }));
 
-// 3. Health check endpoints (Liveness, Readiness, and Operational Metrics)
+// Handle JSON parsing errors gracefully with HTTP 400 instead of HTTP 500
+app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
+  if (err instanceof SyntaxError && 'status' in err && (err as any).status === 400 && 'body' in err) {
+    res.status(400).json({ success: false, error: 'Malformed JSON payload in request body' });
+    return;
+  }
+  next(err);
+});
+
+// 3. Health check endpoints (Liveness, Readiness, Process Health, and Diagnostics)
 // Liveness: Confirms Node.js process is alive (does NOT fail on transient DB drops)
 const livenessHandler = (_req: Request, res: Response) => {
   res.status(200).json({
@@ -78,61 +90,89 @@ const livenessHandler = (_req: Request, res: Response) => {
 };
 app.get('/health/live', livenessHandler);
 app.get('/health/liveness', livenessHandler);
+app.get('/api/health/live', livenessHandler);
+app.get('/api/health/liveness', livenessHandler);
 
-// Readiness: Confirms database dependency is connected and ready
-const readinessHandler = (_req: Request, res: Response) => {
-  const isDbConnected = mongoose.connection.readyState === 1;
-  if (!isDbConnected) {
-    res.status(503).json({
-      status: 'unready',
-      service: 'wababa-whatsapp-webhook',
-      uptime: process.uptime(),
-      timestamp: new Date().toISOString(),
-      database: { connected: false },
-      error: 'Database is not connected',
-    });
-    return;
-  }
-  res.status(200).json({
-    status: 'ready',
+// Readiness: Confirms database, Redis, workers, and application readiness
+const readinessHandler = async (_req: Request, res: Response) => {
+  const dbStatus = getDatabaseStatus();
+  const redisStatus = getRedisStatus();
+  const isReady = dbStatus.connected && (process.env.NODE_ENV !== 'production' || redisStatus.connected);
+
+  const statusCode = isReady ? 200 : 503;
+  res.status(statusCode).json({
+    status: isReady ? 'ready' : 'unready',
     service: 'wababa-whatsapp-webhook',
+    error: !dbStatus.connected ? 'Database is not connected' : undefined,
     uptime: process.uptime(),
+    environment: process.env.NODE_ENV || 'development',
     timestamp: new Date().toISOString(),
-    database: { connected: true },
+    initialized: isServerReady,
+    database: {
+      connected: dbStatus.connected,
+      state: dbStatus.stateDescription,
+    },
+    redis: {
+      connected: redisStatus.connected,
+      status: redisStatus.status,
+    },
+    workers: {
+      active: isServerReady && redisStatus.connected,
+    },
+    externalServices: {
+      metaApi: {
+        configured: Boolean(
+          process.env.META_APP_SECRET &&
+          process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN
+        ),
+      },
+    },
   });
 };
+app.get('/ready', readinessHandler);
 app.get('/health/ready', readinessHandler);
 app.get('/health/readiness', readinessHandler);
+app.get('/api/ready', readinessHandler);
+app.get('/api/health/ready', readinessHandler);
+app.get('/api/health/readiness', readinessHandler);
 
-// Combined Health endpoint (preserves full backward compatibility with monitoring consumers)
-app.get('/health', async (_req: Request, res: Response) => {
-  const isDbConnected = mongoose.connection.readyState === 1;
-  const statusCode = isDbConnected ? 200 : 503;
+// Basic Process Health endpoint (GET /health)
+const healthHandler = async (_req: Request, res: Response) => {
+  const dbStatus = getDatabaseStatus();
+  const statusCode = dbStatus.connected ? 200 : 503;
   try {
-    const metrics = isDbConnected ? await webhookReconciliationService.getWebhookMetrics() : null;
+    const metrics = dbStatus.connected ? await webhookReconciliationService.getWebhookMetrics() : null;
     res.status(statusCode).json({
-      status: isDbConnected ? 'ok' : 'degraded',
-      service: 'wababa-whatsapp-webhook',
+      status: dbStatus.connected ? 'ok' : 'degraded',
+      service: 'oxiro-backend',
+      version: '1.0.0',
       uptime: process.uptime(),
+      environment: process.env.NODE_ENV || 'development',
       timestamp: new Date().toISOString(),
       database: {
-        connected: isDbConnected,
+        connected: dbStatus.connected,
+        state: dbStatus.stateDescription,
       },
       metrics,
     });
   } catch (err: any) {
     res.status(statusCode).json({
-      status: isDbConnected ? 'ok' : 'degraded',
-      service: 'wababa-whatsapp-webhook',
+      status: dbStatus.connected ? 'ok' : 'degraded',
+      service: 'oxiro-backend',
+      version: '1.0.0',
       uptime: process.uptime(),
+      environment: process.env.NODE_ENV || 'development',
       timestamp: new Date().toISOString(),
       database: {
-        connected: isDbConnected,
+        connected: dbStatus.connected,
+        state: dbStatus.stateDescription,
       },
       metricsError: err?.message,
     });
   }
-});
+};
+app.get('/health', healthHandler);
+app.get('/api/health', healthHandler);
 
 // 4. Route Mounting
 // Authentication & Identity routes (public signup & login, protected me & api-keys)
@@ -164,6 +204,7 @@ app.use('/api/responses', authenticate, responseRoutes);
 app.use('/api/follow-ups', authenticate, followUpRoutes);
 app.use('/api/auto-replies', authenticate, autoReplyRoutes);
 app.use('/api/interactive-experiences', authenticate, interactiveExperienceRoutes);
+app.use('/api/public/v1', authenticatePublicApiKey, publicApiRoutes);
 app.use('/api/analytics', authenticate, analyticsRoutes);
 app.use('/api/billing', authenticate, requireRole('ADMIN'), billingRoutes);
 
@@ -186,107 +227,295 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
   });
 });
 
-let server: http.Server;
+let server: http.Server | null = null;
+let isServerReady = false;
+let isShuttingDown = false;
+
+/**
+ * Binds the HTTP server with bounded retry for transient port conflicts during rapid hot reload.
+ */
+export const listenWithRetry = (
+  appInstance: express.Application,
+  port: number,
+  maxRetries: number = 5,
+  retryDelayMs: number = 500
+): Promise<http.Server> => {
+  return new Promise((resolve, reject) => {
+    let attempts = 0;
+    const tryListen = () => {
+      attempts++;
+      const s = http.createServer(appInstance);
+      let isBound = false;
+
+      s.once('error', (err: NodeJS.ErrnoException) => {
+        if (!isBound && err.code === 'EADDRINUSE' && attempts < maxRetries) {
+          logger.warn(`⚠️ [HTTP] Port ${port} is currently busy (attempt ${attempts}/${maxRetries}), retrying in ${retryDelayMs}ms...`);
+          try {
+            s.close();
+          } catch {
+            // ignore
+          }
+          setTimeout(tryListen, retryDelayMs);
+        } else if (err.code === 'EADDRINUSE') {
+          logger.error(`❌ [HTTP] Port ${port} is permanently in use!`);
+          logger.error(`💡 Tip for macOS users: Apple AirPlay Receiver listens on port 5000 by default.`);
+          logger.error(`   Disable AirPlay Receiver in System Settings > General > AirDrop & AirPlay, or set PORT in .env.`);
+          reject(err);
+        } else {
+          logger.error('❌ [HTTP] Server startup error:', err);
+          reject(err);
+        }
+      });
+
+      s.listen(port, () => {
+        isBound = true;
+        resolve(s);
+      });
+    };
+    tryListen();
+  });
+};
 
 // 7. Start the server
-// MongoDB connects BEFORE the HTTP server starts accepting requests
 const startServer = async () => {
+  const bootStartTime = Date.now();
+  const getElapsed = () => `+${Date.now() - bootStartTime}ms`;
+
   try {
     // 1. Enforce strict cryptographic secrets and configuration validation
+    logger.info(`[STARTUP 1/5] (${getElapsed()}) Loading environment and validating configuration...`);
     validateEnvironment();
 
-    await connectDatabase({ skipTopologyCheck: true });
-    await Promise.all([
-      verifyTransactionTopology(),
-      ensureTemplateIndexes({ throwOnDisconnected: true, mode: 'validate' }),
+    // 2. Concurrently initialize Database and Redis connections
+    logger.info(`[STARTUP 2/5] (${getElapsed()}) Initializing database and Redis connections concurrently...`);
+
+    const [dbResult, redisResult] = await Promise.allSettled([
+      (async () => {
+        const dbStart = Date.now();
+        logger.info(`🔌 [DATABASE] (${getElapsed()}) Connecting to MongoDB Atlas...`);
+        await connectDatabase({ skipTopologyCheck: true });
+        
+        // Non-blocking topology and index checks with safe fallback
+        const topologyCheck = verifyTransactionTopology().catch((err) => {
+          logger.warn(`⚠️ [DATABASE] Topology check warning: ${err.message}`);
+          return false;
+        });
+
+        // Bounded template index validation: max 4000ms so it cannot stall startup
+        const templateIndexCheck = Promise.race([
+          ensureTemplateIndexes({ throwOnDisconnected: true, mode: 'validate' }),
+          new Promise<void>((_, reject) =>
+            setTimeout(() => reject(new Error('Template index validation timed out (4000ms)')), 4000)
+          ),
+        ]).catch((err) => {
+          logger.warn(`⚠️ [DATABASE] Template index check warning: ${err.message}`);
+        });
+
+        await Promise.allSettled([topologyCheck, templateIndexCheck]);
+        logger.info(`✅ [DATABASE] (${getElapsed()}) MongoDB connected and verified in ${Date.now() - dbStart}ms`);
+      })(),
+
+      (async () => {
+        const redisStart = Date.now();
+        logger.info(`🔴 [REDIS] (${getElapsed()}) Connecting to Redis and BullMQ queues...`);
+        const redisTimeoutMs = Number(process.env.REDIS_TIMEOUT_MS) || 3000;
+        await ensureAllRedisResourcesReady(
+          [getOutboundQueue(), getCampaignSchedulerQueue()],
+          redisTimeoutMs
+        );
+        logger.info(`✅ [REDIS] (${getElapsed()}) Redis client and BullMQ queues verified ready in ${Date.now() - redisStart}ms`);
+      })(),
     ]);
-    getRedisClient();
-    getOutboundQueue();
-    getOutboundWorker();
-    getCampaignSchedulerQueue();
-    getCampaignSchedulerWorker();
-    campaignSchedulerService.start();
-    whatsappAccountHealthService.startPeriodicSweep();
-    webhookReconciliationService.startPeriodicSweeper(30000);
-    campaignReconciliationService.startPeriodicSweeper(60000, 10);
 
-    server = app.listen(PORT, () => {
-      logger.info(`🚀 Wababa WhatsApp SaaS Backend running on http://localhost:${PORT}`);
-      logger.info(`📡 Webhook URL: http://localhost:${PORT}/webhooks/whatsapp`);
-      logger.info(`🔒 Verify Token configured: ${process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN ? 'YES' : 'NO (WARNING: Missing WHATSAPP_WEBHOOK_VERIFY_TOKEN)'}`);
-    });
+    // Check DB status - database is strictly required
+    if (dbResult.status === 'rejected') {
+      logger.error(`❌ [STARTUP] Fatal MongoDB connection failure: ${dbResult.reason?.message || dbResult.reason}`);
+      throw dbResult.reason;
+    }
 
-    // Server error handler (e.g. port already in use)
-    server.on('error', (err: NodeJS.ErrnoException) => {
-      if (err.code === 'EADDRINUSE') {
-        logger.error(`❌ Port ${PORT} is already in use!`);
-        logger.error(`💡 Tip for macOS users: Apple AirPlay Receiver listens on port 5000 by default.`);
-        logger.error(`   You can either disable AirPlay Receiver in: System Settings > General > AirDrop & AirPlay,`);
-        logger.error(`   or change PORT in your .env file to another port such as 5001 or 8000.`);
-        process.exit(1);
-      } else {
-        logger.error('Server error:', err);
+    // Check Redis status - optional in non-production, mandatory in production
+    let redisReady = redisResult.status === 'fulfilled';
+    if (!redisReady) {
+      const redisErr = redisResult.status === 'rejected' ? redisResult.reason : new Error('Redis initialization failed');
+      if (process.env.NODE_ENV === 'production') {
+        throw redisErr;
       }
-    });
+      logger.warn(`⚠️ [REDIS] (${getElapsed()}) Redis is unavailable (${redisErr.message}). Operating in degraded mode (queues paused).`);
+    }
+
+    // 3. Activate background workers and sweepers (non-blocking)
+    logger.info(`[STARTUP 3/5] (${getElapsed()}) Configuring background workers and sweepers...`);
+    if (redisReady) {
+      getOutboundWorker();
+      getCampaignSchedulerWorker();
+      campaignSchedulerService.start();
+      whatsappAccountHealthService.startPeriodicSweep();
+      webhookReconciliationService.startPeriodicSweeper(30000);
+      campaignReconciliationService.startPeriodicSweeper(60000, 10);
+      logger.info(`👷 [WORKERS] (${getElapsed()}) Background workers and reconciliation sweepers started`);
+    } else {
+      logger.warn(`⚠️ [WORKERS] (${getElapsed()}) Queue workers skipped because Redis is offline`);
+    }
+
+    // 4. Start HTTP server with bounded port conflict recovery
+    const targetPort = parseInt(String(PORT), 10) || 5001;
+    logger.info(`[STARTUP 4/5] (${getElapsed()}) Binding HTTP server on port ${targetPort}...`);
+    server = await listenWithRetry(app, targetPort);
+    isServerReady = true;
+
+    // 5. Final startup confirmation
+    const totalBootTime = Date.now() - bootStartTime;
+    logger.info(`[STARTUP 5/5] (🎉 ${totalBootTime}ms) Startup complete! Server listening on port ${targetPort}`);
+    logger.info(`🚀 [HTTP] Oxiro WhatsApp SaaS Backend running on http://localhost:${targetPort}`);
+    logger.info(`📡 [HTTP] Webhook URL: http://localhost:${targetPort}/webhooks/whatsapp`);
+    logger.info(`🔒 [HTTP] Verify Token configured: ${process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN ? 'YES' : 'NO (WARNING: Missing WHATSAPP_WEBHOOK_VERIFY_TOKEN)'}`);
+    logger.info(`✅ [READY] Backend initialization complete in ${totalBootTime}ms and ready to accept traffic`);
+
   } catch (error) {
-    logger.error('Server startup aborted due to initialization error:', error);
+    logger.error('❌ [BOOT] Server startup aborted due to initialization error:', error);
+    try {
+      if (server) {
+        if (typeof (server as any).closeAllConnections === 'function') {
+          (server as any).closeAllConnections();
+        }
+        await new Promise<void>((resolve) => server!.close(() => resolve()));
+      }
+      campaignReconciliationService.stopPeriodicSweeper();
+      webhookReconciliationService.stopPeriodicSweeper();
+      whatsappAccountHealthService.stopPeriodicSweep();
+      await campaignSchedulerService.stop();
+      await Promise.allSettled([
+        closeCampaignSchedulerWorker(1500),
+        closeCampaignSchedulerQueue(1500),
+        closeOutboundWorker(1500),
+        closeOutboundQueue(1500),
+      ]);
+      await closeRedis(1500);
+      await disconnectDatabase(1500);
+    } catch (cleanupErr) {
+      logger.error('⚠️ [BOOT] Error cleaning up resources after failed startup:', cleanupErr);
+    }
     process.exit(1);
   }
 };
 
 // 8. Graceful shutdown handling
-const handleShutdown = async (signal: string) => {
-  logger.info(`Received ${signal}. Shutting down gracefully...`);
+const handleShutdown = async (
+  signal: string,
+  exitCode: number = 0,
+  shouldExit: boolean = true
+): Promise<void> => {
+  if (isShuttingDown) {
+    logger.warn(`⚠️ [SHUTDOWN] Already shutting down. Ignoring duplicate ${signal} signal.`);
+    return;
+  }
+  isShuttingDown = true;
+  isServerReady = false;
+  logger.info(`🛑 [SHUTDOWN] Received ${signal}. Shutting down gracefully...`);
+
+  // Fail-safe hard exit timer if connections don't settle within 3500ms
+  let forceExitTimer: NodeJS.Timeout | null = null;
+  if (shouldExit) {
+    forceExitTimer = setTimeout(() => {
+      logger.warn('⚠️ [SHUTDOWN] Graceful shutdown exceeded 3500ms timeout. Forcing process exit.');
+      process.exit(exitCode || 1);
+    }, 3500);
+    forceExitTimer.unref();
+  }
+
+  // 1. Stop HTTP server and close connections
   if (server) {
-    if (typeof (server as any).closeAllConnections === 'function') {
-      (server as any).closeAllConnections();
-    }
-    server.close(async () => {
-      logger.info('HTTP server closed.');
-      try {
-        campaignReconciliationService.stopPeriodicSweeper();
-        webhookReconciliationService.stopPeriodicSweeper();
-        whatsappAccountHealthService.stopPeriodicSweep();
-        await campaignSchedulerService.stop();
-        await closeCampaignSchedulerWorker();
-        await closeCampaignSchedulerQueue();
-        await closeOutboundWorker();
-        await closeOutboundQueue();
-        await closeRedis();
-        await disconnectDatabase();
-      } catch (dbErr) {
-        logger.error('Error disconnecting during shutdown:', dbErr);
-      }
-      logger.info('Exiting process.');
-      process.exit(0);
-    });
-  } else {
     try {
-      campaignReconciliationService.stopPeriodicSweeper();
-      webhookReconciliationService.stopPeriodicSweeper();
-      whatsappAccountHealthService.stopPeriodicSweep();
-      await campaignSchedulerService.stop();
-      await closeCampaignSchedulerWorker();
-      await closeCampaignSchedulerQueue();
-      await closeOutboundWorker();
-      await closeOutboundQueue();
-      await closeRedis();
-      await disconnectDatabase();
-    } catch (dbErr) {
-      // ignore
+      if (typeof (server as any).closeAllConnections === 'function') {
+        (server as any).closeAllConnections();
+      }
+      await new Promise<void>((resolve) => {
+        server!.close(() => {
+          logger.info('✅ [HTTP] HTTP server stopped accepting connections.');
+          resolve();
+        });
+      });
+    } catch (httpErr) {
+      logger.error('⚠️ [SHUTDOWN] Error closing HTTP server:', httpErr);
     }
-    process.exit(0);
+  }
+
+  // 2. Stop sweepers
+  try {
+    campaignReconciliationService.stopPeriodicSweeper();
+    webhookReconciliationService.stopPeriodicSweeper();
+    whatsappAccountHealthService.stopPeriodicSweep();
+    await campaignSchedulerService.stop();
+    logger.info('✅ [WORKERS] Periodic sweepers stopped.');
+  } catch (sweeperErr) {
+    logger.error('⚠️ [SHUTDOWN] Error stopping sweepers:', sweeperErr);
+  }
+
+  // 3. Close BullMQ workers and queues
+  try {
+    await Promise.allSettled([
+      closeCampaignSchedulerWorker(1500),
+      closeCampaignSchedulerQueue(1500),
+      closeOutboundWorker(1500),
+      closeOutboundQueue(1500),
+    ]);
+    logger.info('✅ [WORKERS] BullMQ workers and queues closed.');
+  } catch (workerErr) {
+    logger.error('⚠️ [SHUTDOWN] Error closing workers/queues:', workerErr);
+  }
+
+  // 4. Close Redis client
+  try {
+    await closeRedis(1500);
+    logger.info('✅ [REDIS] Redis client closed.');
+  } catch (redisErr) {
+    logger.error('⚠️ [SHUTDOWN] Error closing Redis:', redisErr);
+  }
+
+  // 5. Disconnect MongoDB
+  try {
+    await disconnectDatabase(1500);
+    logger.info('✅ [DATABASE] MongoDB disconnected cleanly.');
+  } catch (dbErr) {
+    logger.error('⚠️ [SHUTDOWN] Error disconnecting MongoDB:', dbErr);
+  }
+
+  if (forceExitTimer) {
+    clearTimeout(forceExitTimer);
+  }
+  logger.info('👋 [SHUTDOWN] Graceful shutdown completed.');
+  if (shouldExit) {
+    process.exit(exitCode);
   }
 };
 
-process.on('SIGTERM', () => handleShutdown('SIGTERM'));
-process.on('SIGINT', () => handleShutdown('SIGINT'));
+process.on('SIGTERM', () => handleShutdown('SIGTERM', 0));
+process.on('SIGINT', () => handleShutdown('SIGINT', 0));
+process.on('SIGUSR2', () => handleShutdown('SIGUSR2', 0));
+
+process.on('uncaughtException', (err: Error) => {
+  logger.error('💥 [PROCESS] Fatal uncaughtException:', {
+    name: err.name,
+    message: err.message,
+    stack: err.stack,
+  });
+  handleShutdown('uncaughtException', 1);
+});
+
+process.on('unhandledRejection', (reason: unknown) => {
+  logger.error('💥 [PROCESS] Unhandled promise rejection:', {
+    reason: reason instanceof Error ? { name: reason.name, message: reason.message, stack: reason.stack } : reason,
+  });
+  if (process.env.NODE_ENV === 'production') {
+    handleShutdown('unhandledRejection', 1);
+  }
+});
 
 // Start server only when run directly and not in test environment
 if (process.env.NODE_ENV !== 'test') {
   startServer();
 }
 
-export { app, startServer, handleShutdown };
+export { app, server, startServer, handleShutdown, isServerReady, isShuttingDown };
 export default app;
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { api } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { formatDate, formatPhone } from '../../utils/format';
@@ -64,11 +64,22 @@ export const CampaignsView: React.FC = () => {
     description: '',
     templateId: '',
     segmentId: '',
+    templateParameters: [] as string[],
+    templateHeaderImage: '',
     isScheduled: false,
     scheduledAt: '',
   });
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [createError, setCreateError] = useState<string | null>(null);
+
+  const selectedCampaignTemplate = useMemo(() => {
+    return templates.find((t) => t._id === createForm.templateId) || null;
+  }, [templates, createForm.templateId]);
+
+  const isCampaignImageHeader = useMemo(() => {
+    const hComp = selectedCampaignTemplate?.components?.find((c) => c.type === 'HEADER');
+    return hComp?.format === 'IMAGE';
+  }, [selectedCampaignTemplate]);
 
   // Detail / Control Drawer
   const [selectedCampaign, setSelectedCampaign] = useState<Campaign | null>(null);
@@ -156,6 +167,8 @@ export const CampaignsView: React.FC = () => {
         description: createForm.description.trim() || undefined,
         templateId: createForm.templateId,
         segmentId: createForm.segmentId || undefined,
+        templateParameters: createForm.templateParameters.length > 0 ? createForm.templateParameters : undefined,
+        templateHeaderImage: createForm.templateHeaderImage.trim() || undefined,
         schedule: createForm.isScheduled && createForm.scheduledAt ? {
           isScheduled: true,
           scheduledAt: createForm.scheduledAt,
@@ -169,6 +182,8 @@ export const CampaignsView: React.FC = () => {
           description: '',
           templateId: '',
           segmentId: '',
+          templateParameters: [],
+          templateHeaderImage: '',
           isScheduled: false,
           scheduledAt: '',
         });
@@ -560,7 +575,30 @@ export const CampaignsView: React.FC = () => {
                     id="camp-template"
                     required
                     value={createForm.templateId}
-                    onChange={(e) => setCreateForm({ ...createForm, templateId: e.target.value })}
+                    onChange={(e) => {
+                      const tplId = e.target.value;
+                      const selected = templates.find((t) => t._id === tplId);
+                      const vCount = selected?.variableCount || 0;
+                      const bodyComp = selected?.components?.find((c) => c.type === 'BODY');
+                      const fallbackExamples = bodyComp?.example?.body_text?.[0] || [];
+                      const initialParams: string[] = [];
+                      for (let i = 0; i < vCount; i++) {
+                        const def = selected?.defaults?.variables?.[String(i + 1)] || fallbackExamples[i] || '';
+                        initialParams.push(def);
+                      }
+                      const defMedia = selected?.defaults?.headerMedia;
+                      const defImg =
+                        defMedia?.url ||
+                        (defMedia?.mediaAssetId ? `/api/templates/media/${defMedia.mediaAssetId}` : '') ||
+                        (selected?.mediaAssetId ? `/api/templates/media/${selected.mediaAssetId}` : '') ||
+                        (selected?.mediaAsset?.url || '');
+                      setCreateForm({
+                        ...createForm,
+                        templateId: tplId,
+                        templateParameters: initialParams,
+                        templateHeaderImage: defImg,
+                      });
+                    }}
                     data-testid="select-campaign-template"
                   >
                     <option value="">Select an approved template...</option>
@@ -571,6 +609,91 @@ export const CampaignsView: React.FC = () => {
                     ))}
                   </select>
                 </div>
+
+                {/* Selected Template Defaults / Personalization Section */}
+                {selectedCampaignTemplate && (
+                  <div style={{ marginTop: '0.5rem', marginBottom: '1rem', padding: '0.75rem', background: 'var(--bg-subtle, rgba(255,255,255,0.03))', borderRadius: '8px', border: '1px solid var(--border-color, rgba(255,255,255,0.08))' }}>
+                    <div style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '0.5rem' }}>
+                      Template Defaults &amp; Personalization
+                    </div>
+
+                    {/* Header Media Preview / Override */}
+                    {isCampaignImageHeader && (
+                      <div style={{ marginBottom: '0.75rem' }}>
+                        <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'block', marginBottom: '0.25rem' }}>
+                          Header Image {createForm.templateHeaderImage ? '(Template Default / Configured)' : '(Optional override)'}
+                        </label>
+                        {createForm.templateHeaderImage && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.35rem' }}>
+                            <img src={createForm.templateHeaderImage} alt="Header Preview" style={{ width: 48, height: 48, objectFit: 'cover', borderRadius: 4, border: '1px solid var(--border-color)' }} />
+                            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Using template default media</span>
+                          </div>
+                        )}
+                        <input
+                          type="text"
+                          className="form-input"
+                          style={{ fontSize: '0.8rem', padding: '0.35rem 0.5rem', width: '100%' }}
+                          placeholder="Image URL override (leave blank to use default)"
+                          value={createForm.templateHeaderImage}
+                          onChange={(e) => setCreateForm({ ...createForm, templateHeaderImage: e.target.value })}
+                        />
+                      </div>
+                    )}
+
+                    {/* Parameters & Personalization Tokens */}
+                    {(selectedCampaignTemplate.variableCount || 0) > 0 && (
+                      <div>
+                        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.35rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span>Parameters ({selectedCampaignTemplate.variableCount}):</span>
+                          <span style={{ fontSize: '0.7rem' }}>Click token to insert</span>
+                        </div>
+                        {Array.from({ length: selectedCampaignTemplate.variableCount || 0 }).map((_, idx) => (
+                          <div key={idx} style={{ marginBottom: '0.5rem' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.2rem' }}>
+                              <span style={{ fontSize: '0.75rem', fontWeight: 600, minWidth: 40 }}>&#123;&#123;{idx + 1}&#125;&#125;:</span>
+                              <input
+                                type="text"
+                                style={{ flex: 1, fontSize: '0.8rem', padding: '0.3rem 0.5rem' }}
+                                className="form-input"
+                                placeholder={`Value for {{${idx + 1}}}`}
+                                value={createForm.templateParameters[idx] || ''}
+                                onChange={(e) => {
+                                  const updated = [...createForm.templateParameters];
+                                  updated[idx] = e.target.value;
+                                  setCreateForm({ ...createForm, templateParameters: updated });
+                                }}
+                              />
+                            </div>
+                            <div style={{ display: 'flex', gap: '0.3rem', marginLeft: 48 }}>
+                              {['{{first_name}}', '{{name}}', '{{phone}}', '{{email}}'].map((token) => (
+                                <button
+                                  key={token}
+                                  type="button"
+                                  onClick={() => {
+                                    const updated = [...createForm.templateParameters];
+                                    updated[idx] = token;
+                                    setCreateForm({ ...createForm, templateParameters: updated });
+                                  }}
+                                  style={{
+                                    fontSize: '0.65rem',
+                                    padding: '0.1rem 0.35rem',
+                                    borderRadius: 3,
+                                    border: '1px solid var(--border-color, rgba(255,255,255,0.15))',
+                                    background: 'transparent',
+                                    cursor: 'pointer',
+                                    color: 'var(--text-secondary)',
+                                  }}
+                                >
+                                  +{token}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div className="form-group">
                   <label htmlFor="camp-segment">Target Audience Segment</label>

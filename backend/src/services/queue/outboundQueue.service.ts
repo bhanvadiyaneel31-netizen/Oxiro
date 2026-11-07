@@ -221,6 +221,10 @@ export class OutboundQueueService {
     templateName?: string;
     language?: string;
     parameters?: string[];
+    headerImage?: { mediaUrl?: string; mediaId?: string; link?: string; id?: string };
+    headerVideo?: { mediaUrl?: string; mediaId?: string; link?: string; id?: string };
+    headerDocument?: { mediaUrl?: string; mediaId?: string; link?: string; id?: string; filename?: string };
+    carouselCards?: any[];
     contactId?: string | Types.ObjectId;
     category?: 'MARKETING' | 'UTILITY' | 'AUTHENTICATION' | string;
     idempotencyKey?: string;
@@ -242,6 +246,10 @@ export class OutboundQueueService {
         templateName: params.templateName,
         language: params.language,
         parameters: params.parameters,
+        headerImage: params.headerImage,
+        headerVideo: params.headerVideo,
+        headerDocument: params.headerDocument,
+        carouselCards: params.carouselCards,
       },
     });
   }

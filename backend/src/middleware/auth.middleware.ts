@@ -37,14 +37,41 @@ export async function authenticate(
   next: NextFunction
 ): Promise<void> {
   try {
-    const authHeader = req.headers['authorization'];
-    const apiKeyHeader = req.headers['x-api-key'] as string;
+    const authHeaderRaw = req.headers['authorization'];
+    const authHeader = Array.isArray(authHeaderRaw) ? authHeaderRaw[0] : authHeaderRaw;
+    const apiKeyHeaderRaw = req.headers['x-api-key'];
+    const apiKeyHeader = Array.isArray(apiKeyHeaderRaw) ? apiKeyHeaderRaw[0] : apiKeyHeaderRaw;
+
+    const hasApiKeyHeader = Boolean(
+      apiKeyHeader &&
+      typeof apiKeyHeader === 'string' &&
+      apiKeyHeader.trim().length > 0
+    );
+
+    const isApiKeyInAuthHeader = Boolean(
+      authHeader &&
+      typeof authHeader === 'string' &&
+      (
+        (/^Bearer\s+(ox_live_|ox_test_)/i.test(authHeader.trim())) ||
+        (/^(ox_live_|ox_test_)/.test(authHeader.trim()))
+      )
+    );
+
+    // Reject public API keys from general interactive session endpoints
+    if (hasApiKeyHeader || isApiKeyInAuthHeader) {
+      res.status(401).json({
+        success: false,
+        error:
+          'Public API keys cannot be used for interactive dashboard sessions or administrative routes. Please use a valid JWT Bearer token or call the public messaging API at /api/public/v1.',
+      });
+      return;
+    }
 
     let userDoc: any = null;
 
-    // 1. Bearer Token Authentication
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.substring('Bearer '.length).trim();
+    // 1. Bearer JWT Token Authentication
+    if (authHeader && typeof authHeader === 'string' && /^Bearer\s+/i.test(authHeader.trim())) {
+      const token = authHeader.trim().replace(/^Bearer\s+/i, '').trim();
       const jwtSecret = process.env.JWT_SECRET;
 
       if (!jwtSecret) {
@@ -77,24 +104,11 @@ export async function authenticate(
 
       userDoc = await User.findById(payload.userId);
     }
-    // 2. API Key Authentication
-    else if (apiKeyHeader && typeof apiKeyHeader === 'string') {
-      const keyHash = hashSha256(apiKeyHeader.trim());
-      userDoc = await User.findOne({ 'apiKeys.keyHash': keyHash });
-
-      if (userDoc) {
-        // Record lastUsedAt asynchronously
-        User.updateOne(
-          { _id: userDoc._id, 'apiKeys.keyHash': keyHash },
-          { $set: { 'apiKeys.$.lastUsedAt': new Date() } }
-        ).catch((err) => logger.error('[AUTH] Failed to update API key lastUsedAt:', err));
-      }
-    }
-    // 3. No credentials supplied
+    // 2. No credentials supplied
     else {
       res.status(401).json({
         success: false,
-        error: 'Authentication required. Please provide a Bearer token in Authorization header or an API key in X-API-Key header.',
+        error: 'Authentication required. Please provide a valid Bearer JWT token in the Authorization header.',
       });
       return;
     }

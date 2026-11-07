@@ -21,6 +21,8 @@ import {
   deleteCannedResponse,
   createAgent,
   listAgents,
+  getMyAgentProfile,
+  activateMyAgentProfile,
   subscribeEvents,
   getFilterOptions,
   getEligibleTemplates,
@@ -156,6 +158,8 @@ router.get('/filter-options', getFilterOptions);
 router.get('/conversations/filter-options', getFilterOptions);
 
 // Agent management
+router.get('/agents/me', getMyAgentProfile);
+router.post('/agents/me/activate', activateMyAgentProfile);
 router.post('/agents', requireRole('ADMIN'), createAgent);
 router.get('/agents', listAgents);
 

@@ -275,7 +275,127 @@ export class CampaignDispatchService {
         }
         seenPhones.add(cleanPhone);
 
-        // D. Create / Update CampaignRecipient in QUEUED state
+        // D. Resolve 4-tier parameters and media for this recipient contact
+        const contactName = (contact.name || '').trim();
+        const firstName = contactName ? contactName.split(/\s+/)[0] : '';
+        const phone = (contact.phone || '').trim();
+        const email = (contact.email || '').trim();
+
+        const requiredVarCount = template.variableCount || 0;
+        const recipientParameters: string[] = [];
+        let paramResolutionFailed = false;
+        let paramFailureReason = '';
+
+        for (let vIdx = 0; vIdx < requiredVarCount; vIdx++) {
+          let resolvedVal: string | undefined = undefined;
+
+          // 1. Check campaign parameters with token substitution
+          const campParam = campaign.templateParameters?.[vIdx];
+          if (campParam !== undefined && campParam !== null && String(campParam).trim() !== '') {
+            let replaced = String(campParam)
+              .replace(/\{\{first_name\}\}/gi, firstName)
+              .replace(/\{\{name\}\}/gi, contactName)
+              .replace(/\{\{full_name\}\}/gi, contactName)
+              .replace(/\{\{phone\}\}/gi, phone)
+              .replace(/\{\{email\}\}/gi, email);
+
+            if (replaced.trim() !== '') {
+              resolvedVal = replaced.trim();
+            }
+          }
+
+          // 2. Fall back to saved template defaults
+          if (!resolvedVal) {
+            const key = String(vIdx + 1);
+            const defVal = template.defaults?.variables?.[key];
+            if (defVal !== undefined && defVal !== null && String(defVal).trim() !== '') {
+              resolvedVal = String(defVal).trim();
+            } else {
+              // Body example fallback
+              const bodyComp = (template.components || []).find((c: any) => c.type === 'BODY');
+              const fallbackEx = bodyComp?.example?.body_text?.[0]?.[vIdx];
+              if (fallbackEx && typeof fallbackEx === 'string' && fallbackEx.trim() !== '') {
+                resolvedVal = fallbackEx.trim();
+              }
+            }
+          }
+
+          // 3. If still unresolved, recipient cannot be sent this template
+          if (!resolvedVal) {
+            paramResolutionFailed = true;
+            paramFailureReason = `Required parameter {{${vIdx + 1}}} could not be resolved from contact or template defaults.`;
+            break;
+          }
+
+          recipientParameters.push(resolvedVal);
+        }
+
+        if (paramResolutionFailed) {
+          excludedInRun++;
+          await CampaignRecipient.findOneAndUpdate(
+            { tenantId: tenantObjectId, campaignId: campaign._id, contactId: contact._id },
+            {
+              tenantId: tenantObjectId,
+              campaignId: campaign._id,
+              contactId: contact._id,
+              whatsappNumberId: campaign.whatsappNumberId,
+              phone: contact.phone,
+              status: 'EXCLUDED',
+              reasonCode: 'UNRESOLVED_VARIABLE',
+              reason: paramFailureReason,
+              idempotencyKey,
+            },
+            { upsert: true, returnDocument: 'after' }
+          );
+          await Campaign.findByIdAndUpdate(campaignObjectId, {
+            $inc: { 'counters.excluded': 1, excludedCount: 1 },
+          });
+          continue;
+        }
+
+        // Media priority resolution:
+        // 1) Campaign override: (campaign as any).templateHeaderImage
+        // 2) Saved template media default: template.defaults?.headerMedia or template.mediaAsset
+        let headerImageToUse: { mediaUrl?: string; mediaId?: string; link?: string; id?: string } | undefined = undefined;
+        let headerVideoToUse: { mediaUrl?: string; mediaId?: string; link?: string; id?: string } | undefined = undefined;
+        let headerDocToUse: { mediaUrl?: string; mediaId?: string; link?: string; id?: string; filename?: string } | undefined = undefined;
+
+        const headerComp = (template.components || []).find((c: any) => c.type === 'HEADER');
+        const headerFormat = headerComp?.format ? String(headerComp.format).toUpperCase() : null;
+
+        if (headerFormat === 'IMAGE') {
+          const campImage = (campaign as any).templateHeaderImage;
+          if (campImage && typeof campImage === 'string' && campImage.trim() !== '') {
+            headerImageToUse = { mediaUrl: campImage.trim() };
+          } else if (template.defaults?.headerMedia?.type === 'IMAGE') {
+            headerImageToUse = {
+              mediaUrl: template.defaults.headerMedia.url,
+              mediaId: template.defaults.headerMedia.mediaAssetId,
+            };
+          } else if (template.mediaAssetId || template.mediaAsset) {
+            headerImageToUse = {
+              mediaUrl: template.mediaAsset?.url,
+              mediaId: template.mediaAssetId || template.mediaAsset?.mediaAssetId,
+            };
+          }
+        } else if (headerFormat === 'VIDEO') {
+          if (template.defaults?.headerMedia?.type === 'VIDEO') {
+            headerVideoToUse = {
+              mediaUrl: template.defaults.headerMedia.url,
+              mediaId: template.defaults.headerMedia.mediaAssetId,
+            };
+          }
+        } else if (headerFormat === 'DOCUMENT') {
+          if (template.defaults?.headerMedia?.type === 'DOCUMENT') {
+            headerDocToUse = {
+              mediaUrl: template.defaults.headerMedia.url,
+              mediaId: template.defaults.headerMedia.mediaAssetId,
+              filename: template.defaults.headerMedia.originalFilename,
+            };
+          }
+        }
+
+        // E. Create / Update CampaignRecipient in QUEUED state
         const recipientDoc = await CampaignRecipient.findOneAndUpdate(
           { tenantId: tenantObjectId, campaignId: campaign._id, contactId: contact._id },
           {
@@ -291,7 +411,7 @@ export class CampaignDispatchService {
           { upsert: true, returnDocument: 'after' }
         );
 
-        // E. Enqueue Outbound Send Job via centralized OutboundQueueService
+        // F. Enqueue Outbound Send Job via centralized OutboundQueueService
         try {
           const queueResult = await outboundQueueService.enqueueTemplate({
             tenantId: tenantObjectId,
@@ -300,7 +420,10 @@ export class CampaignDispatchService {
             templateId: campaign.templateId,
             templateName: campaign.templateName,
             language: campaign.language,
-            parameters: campaign.templateParameters,
+            parameters: recipientParameters,
+            headerImage: headerImageToUse,
+            headerVideo: headerVideoToUse,
+            headerDocument: headerDocToUse,
             contactId: contact._id,
             category: template.category || 'MARKETING',
             idempotencyKey,

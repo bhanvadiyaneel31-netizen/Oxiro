@@ -21,6 +21,7 @@ export interface CreateCampaignParams {
   audience?: ICampaignAudience;
   schedule?: ICampaignSchedule;
   templateParameters?: string[];
+  templateHeaderImage?: string;
   gracePeriodSeconds?: number;
   createdBy?: string;
 }
@@ -110,7 +111,19 @@ export class CampaignService {
       templateId: templateObjectId,
       templateName: template.name,
       language: template.language || 'en_US',
-      templateParameters: params.templateParameters || [],
+      templateParameters: params.templateParameters && params.templateParameters.length > 0
+        ? params.templateParameters
+        : (template.defaults?.variables
+            ? Object.entries(template.defaults.variables).sort(([a], [b]) => Number(a) - Number(b)).map(([, v]) => v)
+            : []),
+      templateHeaderImage:
+        params.templateHeaderImage ||
+        template.defaults?.headerMedia?.url ||
+        (template.defaults?.headerMedia?.mediaAssetId
+          ? `/api/templates/media/${template.defaults.headerMedia.mediaAssetId}`
+          : undefined) ||
+        template.mediaAsset?.url ||
+        (template.mediaAssetId ? `/api/templates/media/${template.mediaAssetId}` : undefined),
       whatsappNumberId: numberObjectId,
       audience: params.audience || { filterType: 'ALL', hasMarketingConsent: true },
       schedule: params.schedule || { isScheduled: false },
@@ -260,29 +273,59 @@ export class CampaignService {
     const placeholderMatches = rawText.match(/\{\{(\d+)\}\}/g) || [];
     const requiredVars = placeholderMatches.length > 0 ? placeholderMatches.length : (template.variableCount || 0);
 
-    const providedParams = campaign.templateParameters || [];
-    if (requiredVars > 0 && providedParams.length < requiredVars) {
-      throw new Error(
-        `Template requires ${requiredVars} variable parameter(s), but only ${providedParams.length} provided.`
-      );
-    }
-
-    // Query bounded sample (up to 3 contacts) without loading whole audience
+    // Query bounded sample (up to sampleSize contacts) without loading whole audience
     const ContactModel = (await import('../../models/Contact')).Contact;
     const { campaignAudienceService } = await import('./campaignAudience.service');
     const baseQuery = await campaignAudienceService.resolveAudienceQuery(campaign.tenantId, campaign.audience);
     const sampleContacts = await ContactModel.find(baseQuery)
       .limit(sampleSize)
-      .select('_id phone name');
+      .select('_id phone name email');
 
     const sampleRecipients = sampleContacts.map((contact) => {
       let renderedText = rawText;
-      const resolvedParams = providedParams.map((p) => {
-        if (p === '{{name}}' || p === '{{contact.name}}') {
-          return contact.name || 'Customer';
+      const contactName = (contact.name || '').trim();
+      const firstName = contactName ? contactName.split(/\s+/)[0] : 'Customer';
+      const phone = (contact.phone || '').trim();
+      const email = ((contact as any).email || '').trim();
+
+      const resolvedParams: string[] = [];
+
+      for (let vIdx = 0; vIdx < requiredVars; vIdx++) {
+        let val: string | undefined = undefined;
+
+        // 1. Campaign parameter with token substitution
+        const campParam = campaign.templateParameters?.[vIdx];
+        if (campParam !== undefined && campParam !== null && String(campParam).trim() !== '') {
+          let replaced = String(campParam)
+            .replace(/\{\{first_name\}\}/gi, firstName)
+            .replace(/\{\{name\}\}/gi, contactName || 'Customer')
+            .replace(/\{\{full_name\}\}/gi, contactName || 'Customer')
+            .replace(/\{\{contact\.name\}\}/gi, contactName || 'Customer')
+            .replace(/\{\{phone\}\}/gi, phone)
+            .replace(/\{\{email\}\}/gi, email);
+
+          if (replaced.trim() !== '') {
+            val = replaced.trim();
+          }
         }
-        return p;
-      });
+
+        // 2. Saved template defaults
+        if (!val) {
+          const key = String(vIdx + 1);
+          const defVal = template.defaults?.variables?.[key];
+          if (defVal !== undefined && defVal !== null && String(defVal).trim() !== '') {
+            val = String(defVal).trim();
+          } else {
+            // Body example fallback
+            const fallbackEx = bodyComponent?.example?.body_text?.[0]?.[vIdx];
+            if (fallbackEx && typeof fallbackEx === 'string' && fallbackEx.trim() !== '') {
+              val = fallbackEx.trim();
+            }
+          }
+        }
+
+        resolvedParams.push(val || `{{${vIdx + 1}}}`);
+      }
 
       resolvedParams.forEach((val, idx) => {
         renderedText = renderedText.replace(new RegExp(`\\{\\{${idx + 1}\\}\\}`, 'g'), val);
@@ -332,7 +375,49 @@ export class CampaignService {
 
     this.addAudit(campaign, 'CAMPAIGN_TEST_REQUESTED', { testRecipient });
 
-    const params = customParameters || campaign.templateParameters || [];
+    const requiredVars = template.variableCount || 0;
+    const resolvedTestParams: string[] = [];
+    for (let vIdx = 0; vIdx < requiredVars; vIdx++) {
+      let val =
+        (customParameters && customParameters[vIdx]) ||
+        (campaign.templateParameters && campaign.templateParameters[vIdx]);
+      if (val) {
+        val = String(val)
+          .replace(/\{\{first_name\}\}/gi, 'Test')
+          .replace(/\{\{name\}\}/gi, 'Test User')
+          .replace(/\{\{full_name\}\}/gi, 'Test User')
+          .replace(/\{\{contact\.name\}\}/gi, 'Test User')
+          .replace(/\{\{phone\}\}/gi, testRecipient)
+          .replace(/\{\{email\}\}/gi, 'test@example.com');
+      }
+      if (!val || val.trim() === '') {
+        const key = String(vIdx + 1);
+        val =
+          template.defaults?.variables?.[key] ||
+          template.components?.find((c: any) => c.type === 'BODY')?.example?.body_text?.[0]?.[vIdx] ||
+          'Test';
+      }
+      resolvedTestParams.push(String(val || 'Test'));
+    }
+
+    const headerComp = template.components?.find((c: any) => c.type === 'HEADER');
+    const headerFormat = headerComp?.format ? String(headerComp.format).toUpperCase() : null;
+    let headerImageParam: { mediaUrl?: string; mediaId?: string } | undefined = undefined;
+    if (headerFormat === 'IMAGE') {
+      const campImg = campaign.templateHeaderImage;
+      if (campImg && campImg.trim()) {
+        headerImageParam = { mediaUrl: campImg.trim() };
+      } else if (template.defaults?.headerMedia?.type === 'IMAGE') {
+        headerImageParam = {
+          mediaUrl: template.defaults.headerMedia.url,
+          mediaId: template.defaults.headerMedia.mediaAssetId,
+        };
+      } else if (template.mediaAssetId) {
+        headerImageParam = {
+          mediaId: template.mediaAssetId.toString(),
+        };
+      }
+    }
 
     try {
       // Dispatch through the centralized Outbound Messaging Gateway (strictly adheres to compliance)
@@ -343,7 +428,8 @@ export class CampaignService {
         templateId: campaign.templateId,
         templateName: campaign.templateName,
         language: campaign.language,
-        parameters: params,
+        parameters: resolvedTestParams,
+        headerImage: headerImageParam,
         idempotencyKey: `test_${campaign._id}_${Date.now()}`,
         category: template.category || 'UTILITY',
       });

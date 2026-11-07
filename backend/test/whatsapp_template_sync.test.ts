@@ -192,6 +192,15 @@ test('WhatsApp Template Synchronization Test Suite', async (suite) => {
         return true;
       });
 
+      if (update.$set && update.$setOnInsert) {
+        const setKeys = Object.keys(update.$set);
+        const setOnInsertKeys = Object.keys(update.$setOnInsert);
+        const conflictingKeys = setKeys.filter((k) => setOnInsertKeys.includes(k));
+        if (conflictingKeys.length > 0) {
+          throw new Error(`Updating the path '${conflictingKeys[0]}' would create a conflict at '${conflictingKeys[0]}'`);
+        }
+      }
+
       if (!doc && options?.upsert) {
         doc = {
           _id: new Types.ObjectId(),

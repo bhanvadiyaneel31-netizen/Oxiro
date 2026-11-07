@@ -3,7 +3,6 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { AuthView } from './components/auth/AuthView';
 import { Sidebar } from './components/layout/Sidebar';
 import type { NavigationModule } from './components/layout/Sidebar';
-import { Header } from './components/layout/Header';
 import { TeamInbox } from './components/inbox/TeamInbox';
 import { DashboardView } from './components/dashboard/DashboardView';
 import { ContactsView } from './components/contacts/ContactsView';
@@ -70,16 +69,16 @@ const MainLayout: React.FC = () => {
         activeView={activeView}
         onNavigate={(view) => setActiveView(view)}
       />
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden', minHeight: 0, minWidth: 0 }}>
-        <Header activeView={activeView} onNavigate={(view) => setActiveView(view)} />
-        <main style={{ flex: 1, height: 'calc(100% - 64px)', overflow: 'hidden', minHeight: 0, minWidth: 0 }}>
+      <main style={{ flex: 1, height: '100%', overflow: 'hidden', minHeight: 0, minWidth: 0 }}>
           {activeView === 'dashboard' && (
             <DashboardView onNavigate={(view) => setActiveView(view)} />
           )}
           {activeView === 'inbox' && <TeamInbox />}
           {activeView === 'responses' && <ResponsesView />}
-          {activeView === 'autoreplies' && <AutoRepliesView />}
-          {activeView === 'contacts' && <ContactsView />}
+          {(activeView === 'autoreplies' || (activeView as string) === 'interactive') && <AutoRepliesView />}
+          {activeView === 'contacts' && (
+            <ContactsView onNavigate={(view) => setActiveView(view)} />
+          )}
           {activeView === 'segments' && <SegmentsView />}
           {activeView === 'campaigns' && <CampaignsView />}
           {activeView === 'reports' && <ReportsView />}
@@ -87,7 +86,6 @@ const MainLayout: React.FC = () => {
           {activeView === 'orders' && <OrdersView />}
           {activeView === 'settings' && <SettingsView />}
         </main>
-      </div>
     </div>
   );
 };

@@ -129,9 +129,10 @@ export async function getOnboardingStatus(req: Request, res: Response): Promise<
  * Triggers a tenant-scoped credential validity and health check for the connected WhatsApp account.
  */
 export async function checkAccountHealthController(req: Request, res: Response): Promise<void> {
+  const requestId = `req_health_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
   try {
     if (!req.user || !req.tenantId) {
-      res.status(401).json({ success: false, error: 'Authentication required' });
+      res.status(401).json({ success: false, requestId, error: 'Authentication required' });
       return;
     }
 
@@ -146,10 +147,156 @@ export async function checkAccountHealthController(req: Request, res: Response):
 
     res.status(200).json(result);
   } catch (error: any) {
-    logger.error('[OnboardingController] Error during account health check:', error);
+    logger.error(`[OnboardingController] [${requestId}] Error during account health check:`, error);
+
+    const isClientError =
+      error.message?.includes('Invalid accountId') ||
+      error.message?.includes('Valid tenantId is required') ||
+      error.message?.includes('WhatsApp account not found');
+
+    res.status(isClientError ? 404 : 500).json({
+      success: false,
+      requestId,
+      error: isClientError ? error.message : 'Internal error executing account health check',
+    });
+  }
+}
+
+/**
+ * Endpoint: POST /api/whatsapp/onboarding/connect-test-account
+ * Connects a Meta-provided WhatsApp Cloud API Developer Test Number directly for local testing.
+ * Protected: Authenticated Tenant Admin only.
+ */
+export async function connectDeveloperTestAccountController(req: Request, res: Response): Promise<void> {
+  try {
+    if (!req.user || !req.tenantId) {
+      res.status(401).json({ success: false, error: 'Authentication required' });
+      return;
+    }
+
+    const tenantId = req.tenantId.toString();
+    const userId = req.user.id.toString();
+    const { accessToken, phoneNumberId, wabaId, label } = req.body || {};
+
+    if (!accessToken || typeof accessToken !== 'string') {
+      res.status(400).json({ success: false, error: 'Missing required field: accessToken' });
+      return;
+    }
+
+    if (!phoneNumberId || typeof phoneNumberId !== 'string') {
+      res.status(400).json({ success: false, error: 'Missing required field: phoneNumberId' });
+      return;
+    }
+
+    if (!wabaId || typeof wabaId !== 'string') {
+      res.status(400).json({ success: false, error: 'Missing required field: wabaId' });
+      return;
+    }
+
+    const result = await whatsappOnboardingService.connectDeveloperTestAccount({
+      tenantId,
+      userId,
+      accessToken,
+      phoneNumberId,
+      wabaId,
+      label,
+    });
+
+    res.status(200).json(result);
+  } catch (error: any) {
+    if (error instanceof OnboardingError) {
+      res.status(error.statusCode).json({
+        success: false,
+        error: error.message,
+        code: error.code,
+      });
+      return;
+    }
+
+    logger.error('[OnboardingController] Error connecting developer test account:', error);
     res.status(500).json({
       success: false,
-      error: error.message || 'Internal error executing account health check',
+      error: error.message || 'Internal error connecting developer test account',
+    });
+  }
+}
+
+/**
+ * Endpoint: POST /api/whatsapp/onboarding/disconnect
+ * Disconnects active WhatsApp account and associated phone numbers for the tenant.
+ * Protected: Authenticated Tenant Admin only.
+ */
+export async function disconnectAccountController(req: Request, res: Response): Promise<void> {
+  try {
+    if (!req.user || !req.tenantId) {
+      res.status(401).json({ success: false, error: 'Authentication required' });
+      return;
+    }
+
+    const tenantId = req.tenantId.toString();
+    const result = await whatsappOnboardingService.disconnectAccount(tenantId);
+
+    res.status(200).json(result);
+  } catch (error: any) {
+    if (error instanceof OnboardingError) {
+      res.status(error.statusCode).json({
+        success: false,
+        error: error.message,
+        code: error.code,
+      });
+      return;
+    }
+
+    logger.error('[OnboardingController] Error disconnecting WhatsApp account:', error);
+    res.status(500).json({
+      success: false,
+      error: error.message || 'Internal error disconnecting WhatsApp account',
+    });
+  }
+}
+
+/**
+ * Endpoint: POST /api/whatsapp/onboarding/test-send
+ * Sends an explicit test message to a verified recipient phone number.
+ * Protected: Authenticated Tenant Admin only.
+ */
+export async function sendTestMessageController(req: Request, res: Response): Promise<void> {
+  try {
+    if (!req.user || !req.tenantId) {
+      res.status(401).json({ success: false, error: 'Authentication required' });
+      return;
+    }
+
+    const tenantId = req.tenantId.toString();
+    const { recipientPhone, messageText, phoneNumberId } = req.body || {};
+
+    if (!recipientPhone || typeof recipientPhone !== 'string') {
+      res.status(400).json({ success: false, error: 'Missing required field: recipientPhone' });
+      return;
+    }
+
+    const result = await whatsappOnboardingService.sendTestMessage({
+      tenantId,
+      recipientPhone,
+      messageText,
+      phoneNumberId,
+    });
+
+    res.status(200).json(result);
+  } catch (error: any) {
+    if (error instanceof OnboardingError) {
+      res.status(error.statusCode).json({
+        success: false,
+        error: error.message,
+        code: error.code,
+      });
+      return;
+    }
+
+    logger.error('[OnboardingController] Error sending test message:', error);
+    res.status(500).json({
+      success: false,
+      error: error.message || 'Internal error sending test message',
     });
   }
 }

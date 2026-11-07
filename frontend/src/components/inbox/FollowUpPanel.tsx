@@ -15,9 +15,14 @@ import {
 interface FollowUpPanelProps {
   contactId: string;
   conversationId?: string;
+  onFollowUpsLoaded?: (followUps: FollowUp[]) => void;
 }
 
-export const FollowUpPanel: React.FC<FollowUpPanelProps> = ({ contactId, conversationId }) => {
+export const FollowUpPanel: React.FC<FollowUpPanelProps> = ({
+  contactId,
+  conversationId,
+  onFollowUpsLoaded,
+}) => {
   const [followUps, setFollowUps] = useState<FollowUp[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -45,13 +50,16 @@ export const FollowUpPanel: React.FC<FollowUpPanelProps> = ({ contactId, convers
       const res = await api.contacts.listFollowUps(contactId);
       if (res.success && Array.isArray(res.followUps)) {
         setFollowUps(res.followUps);
+        if (onFollowUpsLoaded) {
+          onFollowUpsLoaded(res.followUps);
+        }
       }
     } catch (err: any) {
       setError(err.message || 'Failed to load follow-up tasks');
     } finally {
       setIsLoading(false);
     }
-  }, [contactId]);
+  }, [contactId, onFollowUpsLoaded]);
 
   useEffect(() => {
     fetchFollowUps();

@@ -38,7 +38,15 @@ export interface Contact {
   name?: string;
   email?: string;
   stage?: ContactStage | string;
+  status?: string;
+  expectedBusiness?: number;
+  customFields?: Record<string, string>;
   tags?: string[];
+  assignedAgentId?: string | { _id: string; displayName: string; email?: string } | null;
+  assignedAgent?: { _id: string; displayName: string; email?: string } | null;
+  lastInboundAt?: string;
+  lastInboundMessageAt?: string;
+  isServiceWindowOpen?: boolean;
   optedOut?: boolean;
   optedOutAt?: string;
   optOutSource?: string;
@@ -50,6 +58,11 @@ export interface Contact {
   lastActivityAt?: string;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface ContactTagCount {
+  name: string;
+  count: number;
 }
 
 export interface Agent {
@@ -116,6 +129,9 @@ export interface Conversation {
   lastMessagePreview?: string;
   lastMessageAt?: string;
   conversationWindowUntil?: string;
+  serviceWindowExpiresAt?: string;
+  lastInboundMessageAt?: string;
+  isServiceWindowOpen?: boolean;
   lastMessageDirection?: 'INBOUND' | 'OUTBOUND';
   botPausedUntil?: string;
   handoffWindowMinutes?: number;
@@ -129,6 +145,8 @@ export interface EligibleTemplatesResponse {
   success: boolean;
   isWindowOpen: boolean;
   windowUntil: string | null;
+  serviceWindowExpiresAt?: string | null;
+  lastInboundMessageAt?: string | null;
   canSendFreeForm: boolean;
   optedOut: boolean;
   contact: {
@@ -154,6 +172,47 @@ export interface SendHumanMessagePayload {
   templateName?: string;
   language?: string;
   parameters?: string[];
+  headerImage?: {
+    mediaUrl?: string;
+    mediaId?: string;
+    link?: string;
+    id?: string;
+  };
+  headerVideo?: {
+    mediaUrl?: string;
+    mediaId?: string;
+    link?: string;
+    id?: string;
+  };
+  headerDocument?: {
+    mediaUrl?: string;
+    mediaId?: string;
+    link?: string;
+    id?: string;
+    filename?: string;
+  };
+  headerMedia?: {
+    type?: 'IMAGE' | 'VIDEO' | 'DOCUMENT' | string;
+    mediaUrl?: string;
+    mediaId?: string;
+    id?: string;
+    filename?: string;
+  };
+  carouselCards?: Array<{
+    cardIndex: number;
+    headerImage: {
+      mediaUrl?: string;
+      mediaId?: string;
+      link?: string;
+      id?: string;
+    };
+  }>;
+  couponCode?: string;
+  offerHours?: number;
+  limitedTimeOffer?: {
+    expirationHours?: number;
+    expirationTimeMs?: number;
+  };
   idempotencyKey?: string;
   replyToMessageId?: string;
 }
@@ -214,6 +273,30 @@ export interface Message {
   };
   replyToMessageId?: string;
   quotedMessage?: QuotedMessage;
+  content?: {
+    text?: string;
+    mediaUrl?: string;
+    caption?: string;
+    template?: {
+      name?: string;
+      language?: string;
+      parameters?: string[];
+      headerImage?: { link?: string; id?: string; mediaUrl?: string; mediaAssetId?: string };
+      carouselCards?: Array<{
+        cardIndex: number;
+        headerImage?: { link?: string; id?: string; mediaUrl?: string; mediaAssetId?: string };
+        headerVideo?: { link?: string; id?: string; mediaUrl?: string; mediaAssetId?: string };
+        parameters?: string[];
+        bodyText?: string;
+        text?: string;
+        buttons?: Array<{ type?: string; subType?: string; text?: string; url?: string; phone_number?: string; phoneNumber?: string; payload?: string; [key: string]: any }>;
+        [key: string]: any;
+      }>;
+      couponCode?: string;
+      limitedTimeOffer?: { expirationTimeMs?: number };
+    };
+    interactive?: any;
+  };
   createdAt: string;
   updatedAt: string;
 }
@@ -251,6 +334,9 @@ export interface Customer360Profile {
     phone: string;
     email?: string;
     stage: string;
+    status?: string;
+    expectedBusiness?: number;
+    customFields?: Record<string, string>;
     tags: string[];
     createdAt: string;
     lastInteractionAt?: string | null;
@@ -430,26 +516,33 @@ export interface CampaignRecipient {
 export type TemplateCategory = 'MARKETING' | 'UTILITY' | 'AUTHENTICATION';
 export type TemplateStatus =
   | 'DRAFT'
+  | 'LOCAL_VALIDATION_PASSED'
   | 'SUBMISSION_PENDING'
+  | 'SUBMISSION_FAILED'
   | 'SUBMITTED'
+  | 'SUBMITTED_TO_META'
+  | 'IN_REVIEW'
   | 'PENDING'
   | 'APPROVED'
   | 'REJECTED'
   | 'PAUSED'
   | 'DISABLED'
-  | 'ARCHIVED';
+  | 'ARCHIVED'
+  | 'DELETED';
 
-export type TemplateComponentType = 'HEADER' | 'BODY' | 'FOOTER' | 'BUTTONS' | 'CAROUSEL';
+export type TemplateComponentType = 'HEADER' | 'BODY' | 'FOOTER' | 'BUTTONS' | 'CAROUSEL' | 'LIMITED_TIME_OFFER';
 
 export interface TemplateCardComponent {
   type: 'HEADER' | 'BODY' | 'BUTTONS';
-  format?: 'TEXT' | 'IMAGE' | 'VIDEO' | 'DOCUMENT';
+  format?: 'TEXT' | 'IMAGE' | 'VIDEO' | 'DOCUMENT' | 'LOCATION';
   text?: string;
   buttons?: Array<{
-    type: 'QUICK_REPLY' | 'URL' | 'PHONE_NUMBER';
+    type: 'QUICK_REPLY' | 'URL' | 'PHONE_NUMBER' | 'COPY_CODE' | 'CATALOG' | 'OTP' | 'FLOW' | string;
     text: string;
     url?: string;
+    phone_number?: string;
     phoneNumber?: string;
+    coupon_code?: string;
   }>;
 }
 
@@ -459,16 +552,45 @@ export interface TemplateCard {
 
 export interface TemplateComponent {
   type: TemplateComponentType;
-  format?: 'TEXT' | 'IMAGE' | 'VIDEO' | 'DOCUMENT';
+  format?: 'TEXT' | 'IMAGE' | 'VIDEO' | 'DOCUMENT' | 'LOCATION';
   text?: string;
   buttons?: Array<{
-    type: 'QUICK_REPLY' | 'URL' | 'PHONE_NUMBER';
+    type: 'QUICK_REPLY' | 'URL' | 'PHONE_NUMBER' | 'COPY_CODE' | 'CATALOG' | 'OTP' | 'FLOW' | string;
     text: string;
     url?: string;
+    phone_number?: string;
     phoneNumber?: string;
+    coupon_code?: string;
   }>;
   cards?: TemplateCard[];
   example?: any;
+  limited_time_offer?: {
+    text?: string;
+    has_expiration?: boolean;
+  };
+}
+
+export interface TemplateMediaDefault {
+  type: 'IMAGE' | 'VIDEO' | 'DOCUMENT';
+  mediaAssetId?: string;
+  url?: string;
+  originalFilename?: string;
+  detectedMimeType?: string;
+  sizeBytes?: number;
+}
+
+export interface TemplateDefaults {
+  variables?: Record<string, string>;
+  headerMedia?: TemplateMediaDefault;
+  carouselCards?: Array<{
+    cardIndex: number;
+    variables?: Record<string, string>;
+    headerMedia?: TemplateMediaDefault;
+  }>;
+  buttonVariables?: Record<string, string>;
+  couponCode?: string;
+  offerHours?: number;
+  updatedAt?: string;
 }
 
 export interface Template {
@@ -477,10 +599,22 @@ export interface Template {
   name: string;
   language: string;
   category: TemplateCategory;
+  providerCategory?: string;
   status: TemplateStatus;
   providerTemplateId?: string;
+  wabaId?: string;
+  mediaAssetId?: string;
+  mediaAsset?: {
+    mediaAssetId: string;
+    originalFilename: string;
+    detectedMimeType: string;
+    headerFormat: 'IMAGE' | 'VIDEO' | 'DOCUMENT';
+    sizeBytes: number;
+    url?: string;
+  };
   components: TemplateComponent[];
   variableCount: number;
+  defaults?: TemplateDefaults;
   rejectionReason?: string;
   submittedAt?: string;
   approvedAt?: string;
@@ -488,6 +622,54 @@ export interface Template {
   lastSyncedAt?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ApiKeyItem {
+  _id?: string;
+  name: string;
+  preview: string;
+  createdAt: string;
+  lastUsedAt?: string;
+}
+
+export interface PublicMessagePayload {
+  to: string;
+  templateId?: string;
+  templateName?: string;
+  language?: string;
+  variables?: string[];
+  mediaUrl?: string;
+  mediaId?: string;
+  filename?: string;
+  idempotencyKey?: string;
+}
+
+export interface PublicMessageResponse {
+  success: boolean;
+  messageId: string;
+  status: string;
+  recipient: string;
+  template?: {
+    id: string;
+    name: string;
+    language: string;
+    category?: string;
+  };
+  error?: string;
+}
+
+export interface TemplateSentLog {
+  _id: string;
+  messageId: string;
+  providerMessageId?: string | null;
+  templateName: string;
+  templateLanguage: string;
+  parameters?: string[];
+  recipient: string;
+  contactName?: string;
+  status: 'ACCEPTED' | 'SENT' | 'DELIVERED' | 'READ' | 'FAILED' | string;
+  timestamp: string;
+  error?: string | null;
 }
 
 // ─── Segment Types ───────────────────────────────────────────────────────────
@@ -595,22 +777,90 @@ export interface WhatsAppPhoneNumber {
   status: 'ACTIVE' | 'PENDING' | 'DISCONNECTED';
 }
 
+export interface HealthDiagnosticCheck {
+  name: string;
+  status: 'HEALTHY' | 'WARNING' | 'FAILED' | 'UNAVAILABLE';
+  message: string;
+  details?: Record<string, any>;
+}
+
+export interface AccountHealthVerificationResult {
+  success: boolean;
+  tenantId?: string;
+  wabaId?: string;
+  accountId?: string;
+  healthStatus?: 'HEALTHY' | 'DEGRADED' | 'EXPIRED' | 'REVOKED' | 'INVALID' | 'UNKNOWN' | string;
+  reconnectionRequired?: boolean;
+  reconnectionReason?: string;
+  lastVerifiedAt?: string | Date;
+  lastCheckedAt?: string | Date;
+  authErrorCode?: string;
+  details?: {
+    name?: string;
+    accountReviewStatus?: string;
+    currency?: string;
+    timezoneId?: string;
+  };
+  checks?: {
+    tokenValidity?: HealthDiagnosticCheck;
+    wabaAccess?: HealthDiagnosticCheck;
+    phoneNumberAccess?: HealthDiagnosticCheck;
+    registeredNumbers?: HealthDiagnosticCheck;
+    permissions?: HealthDiagnosticCheck;
+    webhookSubscription?: HealthDiagnosticCheck;
+    [key: string]: HealthDiagnosticCheck | undefined;
+  };
+  [key: string]: any;
+}
+
 export interface WhatsAppOnboardingStatus {
   connected: boolean;
+  allowDevTestConnection?: boolean;
   account?: {
+    id?: string;
     wabaId: string;
     businessId?: string;
     name?: string;
     status: string;
+    credentialMetadata?: {
+      tokenType?: string;
+      credentialSource?: 'EMBEDDED_SIGNUP' | 'SYSTEM_USER' | 'MANUAL' | string;
+      acquiredAt?: string;
+      expiresAt?: string;
+      isNonExpiring?: boolean;
+    };
     health?: {
-      healthStatus: 'HEALTHY' | 'DEGRADED' | 'EXPIRED' | 'REVOKED' | 'INVALID' | 'UNKNOWN';
+      healthStatus: 'HEALTHY' | 'DEGRADED' | 'EXPIRED' | 'REVOKED' | 'INVALID' | 'UNKNOWN' | string;
       lastCheckedAt?: string;
-      consecutiveFailures: number;
-      reconnectionRequired: boolean;
+      lastVerifiedAt?: string;
+      lastSuccessAt?: string;
+      consecutiveFailures?: number;
+      reconnectionRequired?: boolean;
+      reconnectionReason?: string;
       lastAuthErrorMessage?: string;
+      checks?: {
+        tokenValidity?: HealthDiagnosticCheck;
+        wabaAccess?: HealthDiagnosticCheck;
+        phoneNumberAccess?: HealthDiagnosticCheck;
+        registeredNumbers?: HealthDiagnosticCheck;
+        permissions?: HealthDiagnosticCheck;
+        webhookSubscription?: HealthDiagnosticCheck;
+        [key: string]: HealthDiagnosticCheck | undefined;
+      };
     };
   };
   phoneNumbers?: WhatsAppPhoneNumber[];
+  numbers?: Array<{
+    id: string;
+    phoneNumberId: string;
+    displayPhoneNumber: string;
+    verifiedName?: string;
+    status: string;
+    qualityRating?: string;
+    messagingTier?: string;
+    isRegistered?: boolean;
+    registeredAt?: Date;
+  }>;
 }
 
 // ─── Responses and Follow-ups Types ──────────────────────────────────────────
@@ -1138,6 +1388,11 @@ export interface InteractiveButtonAction {
     id?: string;
   };
   templateCarouselCards?: InteractiveCarouselCardConfig[];
+  templateLimitedTimeOffer?: {
+    expirationHours?: number;
+    expirationTimeMs?: number;
+  };
+  templateCouponCode?: string;
   textMessage?: string;
   agentId?: string;
   handoffMinutes?: number;

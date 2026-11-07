@@ -22,7 +22,14 @@ function extractTenantId(req: Request): Types.ObjectId {
 export const createSegment = async (req: Request, res: Response): Promise<void> => {
   try {
     const tenantId = extractTenantId(req);
-    const userId = req.headers['x-user-id'] as string;
+    const userId = req.user?.id?.toString();
+    if (!userId) {
+      res.status(401).json({
+        success: false,
+        error: 'Authentication required: authenticated user identity not found on request context',
+      });
+      return;
+    }
     const segment = await segmentService.createSegment(tenantId, req.body, userId);
     res.status(201).json({
       success: true,
@@ -87,7 +94,14 @@ export const updateSegment = async (req: Request, res: Response): Promise<void> 
   try {
     const tenantId = extractTenantId(req);
     const { id } = req.params;
-    const userId = req.headers['x-user-id'] as string;
+    const userId = req.user?.id?.toString();
+    if (!userId) {
+      res.status(401).json({
+        success: false,
+        error: 'Authentication required: authenticated user identity not found on request context',
+      });
+      return;
+    }
     const segment = await segmentService.updateSegment(tenantId, id, req.body, userId);
     res.status(200).json({
       success: true,

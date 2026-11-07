@@ -1,9 +1,19 @@
 import { Types } from 'mongoose';
 import { Conversation, IConversation } from '../../models/Conversation';
 import { Agent, IAgent } from '../../models/Agent';
+import { User } from '../../models/User';
 import { Tenant } from '../../models/Tenant';
 import { logger } from '../../utils/logger';
 import { inboxEventsService } from './inboxEvents.service';
+
+export interface EnsureAgentProfileOptions {
+  tenantId: string | Types.ObjectId;
+  userId: string | Types.ObjectId;
+  displayName: string;
+  email?: string;
+  role?: 'ADMIN' | 'AGENT';
+  status?: 'ACTIVE' | 'INACTIVE';
+}
 
 export interface AssignmentResult {
   assigned: boolean;
@@ -210,9 +220,98 @@ export class AssignmentService {
   }
 
   /**
+   * Idempotently ensures an active Agent profile exists for an authorized workspace user.
+   * Guarantees exact-once semantics: never creates duplicate agent profiles for the same user or email.
+   * Strictly enforces tenant boundary.
+   */
+  public async ensureAgentProfileForUser(
+    options: EnsureAgentProfileOptions
+  ): Promise<IAgent> {
+    const tenantObjectId = new Types.ObjectId(String(options.tenantId));
+    const userObjectId = Types.ObjectId.isValid(String(options.userId))
+      ? new Types.ObjectId(String(options.userId))
+      : null;
+    const normalizedEmail = options.email?.trim()?.toLowerCase() || undefined;
+
+    // 1. Check existing agent explicitly linked to this userId within tenant
+    const existingAgent = await Agent.findOne({
+      tenantId: tenantObjectId,
+      $or: [
+        ...(userObjectId ? [{ userId: userObjectId }] : []),
+        { userId: String(options.userId) },
+      ],
+    });
+
+    if (existingAgent) {
+      if (options.status === 'ACTIVE' && existingAgent.status !== 'ACTIVE') {
+        existingAgent.status = 'ACTIVE';
+        await existingAgent.save();
+      }
+      return existingAgent;
+    }
+
+    // 2. Check existing agent by verified email within tenant
+    if (normalizedEmail) {
+      const existingByEmail = await Agent.findOne({
+        tenantId: tenantObjectId,
+        email: normalizedEmail,
+      });
+
+      if (existingByEmail) {
+        if (existingByEmail.userId && userObjectId && String(existingByEmail.userId) !== String(options.userId)) {
+          throw new Error('An agent profile with this email is already bound to a different user');
+        }
+        existingByEmail.userId = userObjectId || String(options.userId);
+        if (options.status) {
+          existingByEmail.status = options.status;
+        }
+        await existingByEmail.save();
+        return existingByEmail;
+      }
+    }
+
+    // 3. Atomically create a new agent profile (safe against duplicate races)
+    try {
+      const newAgent = await Agent.create({
+        tenantId: tenantObjectId,
+        userId: userObjectId || String(options.userId),
+        displayName: options.displayName.trim() || 'Agent',
+        ...(normalizedEmail ? { email: normalizedEmail } : {}),
+        role: options.role === 'ADMIN' ? 'ADMIN' : 'AGENT',
+        status: options.status || 'ACTIVE',
+        isOnline: true,
+        maxOpenConversations: 10,
+      });
+
+      logger.info('👤 [Assignment] Provisioned active agent profile for user', {
+        tenantId: String(tenantObjectId),
+        userId: String(options.userId),
+        agentId: String(newAgent._id),
+      });
+
+      return newAgent;
+    } catch (err: any) {
+      // Race fallback: If another request created it concurrently, retrieve it
+      const fallback = await Agent.findOne({
+        tenantId: tenantObjectId,
+        $or: [
+          ...(userObjectId ? [{ userId: userObjectId }] : []),
+          { userId: String(options.userId) },
+          ...(normalizedEmail ? [{ email: normalizedEmail }] : []),
+        ],
+      });
+      if (fallback) {
+        return fallback;
+      }
+      throw err;
+    }
+  }
+
+  /**
    * Resolves an authenticated user (by userId and/or email) to their verified active Agent profile within the tenant.
    * Strictly tenant-scoped: requires tenantId and status: 'ACTIVE'.
    * Never falls back across tenants or to inactive agents.
+   * Automatically heals missing profiles for verified, active workspace ADMIN/AGENT users without creating duplicates.
    */
   public async resolveAgentForUser(
     tenantId: string | Types.ObjectId,
@@ -221,7 +320,7 @@ export class AssignmentService {
   ): Promise<IAgent | null> {
     const tenantObjectId = new Types.ObjectId(String(tenantId));
 
-    // 1. Try resolving by explicit userId link
+    // 1. Try resolving by explicit userId link (ACTIVE)
     if (userId) {
       const userObjectId = Types.ObjectId.isValid(String(userId))
         ? new Types.ObjectId(String(userId))
@@ -270,6 +369,63 @@ export class AssignmentService {
           }
         }
         return agentByEmail;
+      }
+    }
+
+    // 4. Guard: Check if an INACTIVE agent profile exists for this user/email
+    // If an agent profile was explicitly marked INACTIVE, do not auto-heal or reactivate it.
+    if (userId) {
+      const userObjectId = Types.ObjectId.isValid(String(userId))
+        ? new Types.ObjectId(String(userId))
+        : null;
+
+      const existingInactiveAgent = await Agent.findOne({
+        tenantId: tenantObjectId,
+        status: 'INACTIVE',
+        $or: [
+          ...(userObjectId ? [{ userId: userObjectId }] : []),
+          { userId: String(userId) },
+          ...(userEmail ? [{ email: userEmail.trim().toLowerCase() }] : []),
+        ],
+      });
+
+      if (existingInactiveAgent) {
+        return null;
+      }
+    }
+
+    // 5. Safe self-healing / auto-repair for eligible active workspace users:
+    // If an authenticated user exists in the authoritative User collection for this exact tenant,
+    // has status: 'ACTIVE', and role: 'ADMIN' | 'AGENT', provision their missing profile once.
+    if (userId) {
+      const userObjectId = Types.ObjectId.isValid(String(userId))
+        ? new Types.ObjectId(String(userId))
+        : null;
+
+      if (userObjectId) {
+        const activeUser = await User.findOne({
+          _id: userObjectId,
+          tenantId: tenantObjectId,
+          status: 'ACTIVE',
+        });
+
+        if (activeUser && (activeUser.role === 'ADMIN' || activeUser.role === 'AGENT')) {
+          logger.info('🔄 [Assignment] Auto-resolving missing agent profile for active workspace user', {
+            tenantId: String(tenantObjectId),
+            userId: String(userObjectId),
+            email: activeUser.email,
+            role: activeUser.role,
+          });
+
+          return await this.ensureAgentProfileForUser({
+            tenantId: tenantObjectId,
+            userId: activeUser._id,
+            displayName: activeUser.displayName,
+            email: activeUser.email,
+            role: activeUser.role,
+            status: 'ACTIVE',
+          });
+        }
       }
     }
 

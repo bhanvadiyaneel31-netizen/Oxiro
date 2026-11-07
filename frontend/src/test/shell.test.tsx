@@ -122,13 +122,13 @@ describe('Application Shell & Navigation (Slice 1)', () => {
     vi.clearAllMocks();
   });
 
-  it('renders application shell with sidebar, header, and lands on Dashboard by default', async () => {
+  it('renders application shell with sidebar and lands on Dashboard by default without redundant header', async () => {
     render(<App />);
 
     // Wait for auth to resolve and main layout to render
     await waitFor(() => {
       expect(screen.getByTestId('app-sidebar')).toBeInTheDocument();
-      expect(screen.getByTestId('app-header')).toBeInTheDocument();
+      expect(screen.queryByTestId('app-header')).not.toBeInTheDocument();
     });
 
     // Check header info

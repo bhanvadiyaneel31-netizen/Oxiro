@@ -214,12 +214,12 @@ describe('Chats Package 7 — Reliable Conversation & Message History Pagination
       expect(screen.getByText('Alice Customer')).toBeInTheDocument();
     });
 
-    // Select "Open" filter tab
-    const openTab = screen.getByRole('button', { name: 'Open' });
-    fireEvent.click(openTab);
+    // Select "Muted" (Closed) filter tab
+    const mutedTab = screen.getByRole('button', { name: /muted/i });
+    fireEvent.click(mutedTab);
 
     await waitFor(() => {
-      expect(listSpy).toHaveBeenCalledWith({ status: 'OPEN' });
+      expect(listSpy).toHaveBeenCalledWith({ status: 'CLOSED' });
     });
 
     // Click load more
@@ -227,8 +227,8 @@ describe('Chats Package 7 — Reliable Conversation & Message History Pagination
     fireEvent.click(loadMoreBtn);
 
     await waitFor(() => {
-      // Must preserve status: 'OPEN' alongside cursor
-      expect(listSpy).toHaveBeenCalledWith({ status: 'OPEN', cursor: 'conv_cursor_p1' });
+      // Must preserve status: 'CLOSED' alongside cursor
+      expect(listSpy).toHaveBeenCalledWith({ status: 'CLOSED', cursor: 'conv_cursor_p1' });
     });
   });
 

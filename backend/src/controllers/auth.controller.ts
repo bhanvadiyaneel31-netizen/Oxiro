@@ -10,6 +10,7 @@ import {
 import { logger } from '../utils/logger';
 import { env } from '../config/env';
 import { billingService } from '../services/billing/billing.service';
+import { assignmentService } from '../services/inbox/assignment.service';
 
 /**
  * ============================================================================
@@ -102,6 +103,20 @@ export async function register(req: Request, res: Response): Promise<void> {
       role: 'ADMIN',
       status: 'ACTIVE',
     });
+
+    // Idempotently provision initial Agent profile for founding workspace administrator
+    try {
+      await assignmentService.ensureAgentProfileForUser({
+        tenantId,
+        userId: newUser._id,
+        displayName: newUser.displayName,
+        email: newUser.email,
+        role: 'ADMIN',
+        status: 'ACTIVE',
+      });
+    } catch (agentErr: any) {
+      logger.warn('[AUTH] Initial agent profile provisioning warning:', agentErr);
+    }
 
     const jwtSecret = env.JWT_SECRET;
     const token = createJwt(
@@ -204,6 +219,20 @@ export async function provisionUser(req: Request, res: Response): Promise<void> 
       role: userRole,
       status: 'ACTIVE',
     });
+
+    // Idempotently provision matching workspace agent profile
+    try {
+      await assignmentService.ensureAgentProfileForUser({
+        tenantId,
+        userId: newUser._id,
+        displayName: newUser.displayName,
+        email: newUser.email,
+        role: userRole,
+        status: 'ACTIVE',
+      });
+    } catch (agentErr: any) {
+      logger.warn('[AUTH] Provisioned user agent profile warning:', agentErr);
+    }
 
     res.status(201).json({
       success: true,
@@ -425,3 +454,95 @@ export async function createApiKeyEndpoint(req: Request, res: Response): Promise
     });
   }
 }
+
+/**
+ * GET /api/auth/api-keys
+ * Lists API key metadata (preview, name, createdAt, lastUsedAt) for the authenticated user.
+ * Never exposes raw keys or hashes.
+ */
+export async function listApiKeysEndpoint(req: Request, res: Response): Promise<void> {
+  try {
+    if (!req.user) {
+      res.status(401).json({ success: false, error: 'Unauthorized' });
+      return;
+    }
+
+    const user = await User.findById(req.user.id).select('apiKeys');
+    if (!user) {
+      res.status(404).json({ success: false, error: 'User not found' });
+      return;
+    }
+
+    const safeKeys = (user.apiKeys || []).map((k: any) => ({
+      _id: (k as any)._id,
+      name: k.name,
+      preview: k.preview,
+      createdAt: k.createdAt,
+      lastUsedAt: k.lastUsedAt,
+    }));
+
+    res.status(200).json({
+      success: true,
+      apiKeys: safeKeys,
+    });
+  } catch (error: any) {
+    logger.error('[AUTH] List API keys error:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Failed to retrieve API keys',
+    });
+  }
+}
+
+/**
+ * POST /api/auth/api-keys/rotate
+ * Atomically invalidates existing API keys and issues a new cryptographically secure API key.
+ * Returns the new raw key once.
+ */
+export async function rotateApiKeyEndpoint(req: Request, res: Response): Promise<void> {
+  try {
+    if (!req.user) {
+      res.status(401).json({ success: false, error: 'Unauthorized' });
+      return;
+    }
+
+    const { name = 'Production API Key' } = req.body || {};
+    const { rawKey, keyHash, preview } = generateApiKey();
+
+    const createdAt = new Date();
+    await User.findByIdAndUpdate(req.user.id, {
+      $set: {
+        apiKeys: [
+          {
+            name: name.trim(),
+            keyHash,
+            preview,
+            createdAt,
+          },
+        ],
+      },
+    });
+
+    logger.info('[AUTH] API key rotated successfully', {
+      userId: req.user.id.toString(),
+      tenantId: req.user.tenantId.toString(),
+      preview,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: 'API Key rotated successfully. Previous keys are now invalidated.',
+      apiKey: rawKey,
+      preview,
+      name,
+      createdAt,
+    });
+  } catch (error: any) {
+    logger.error('[AUTH] API Key rotation error:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Failed to rotate API key',
+    });
+  }
+}
+

@@ -12,6 +12,7 @@ import type {
   CampaignRecipient,
   CampaignSafetySummary,
   Template,
+  TemplateDefaults,
   Segment,
   Order,
   RevenueSummary,
@@ -47,6 +48,11 @@ import type {
   InteractiveExperiencesResponse,
   SingleInteractiveExperienceResponse,
   InteractivePresetResponse,
+  ApiKeyItem,
+  AccountHealthVerificationResult,
+  PublicMessagePayload,
+  PublicMessageResponse,
+  TemplateSentLog,
 } from '../types';
 
 const TOKEN_KEY = 'oxiro_auth_token';
@@ -79,19 +85,70 @@ export function setToken(token: string): void {
   }
 }
 
+const templateMediaBlobCache = new Map<string, { blob: Blob; timestamp: number }>();
+const MAX_BLOB_CACHE_SIZE = 25;
+const BLOB_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+
+export function clearTemplateMediaBlobCache(assetId?: string): void {
+  if (assetId) {
+    templateMediaBlobCache.delete(assetId);
+  } else {
+    templateMediaBlobCache.clear();
+  }
+}
+
 export function removeToken(): void {
   try {
     localStorage.removeItem(TOKEN_KEY);
+    clearTemplateMediaBlobCache();
   } catch {
     // Ignore
   }
+}
+
+async function requestBlob(endpoint: string, options: RequestInit = {}): Promise<Blob> {
+  const token = getToken();
+  const headers = new Headers(options.headers || {});
+
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  const response = await fetch(endpoint, {
+    ...options,
+    headers,
+  });
+
+  if (!response.ok) {
+    let errorMessage = `Request failed with status ${response.status}`;
+    try {
+      const data = await response.json();
+      errorMessage = data?.error || data?.message || errorMessage;
+    } catch {
+      // Ignore parsing errors for non-JSON bodies
+    }
+    throw new ApiError(errorMessage, response.status);
+  }
+
+  return response.blob();
 }
 
 async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   const token = getToken();
   const headers = new Headers(options.headers || {});
 
-  if (!headers.has('Content-Type') && !(options.body instanceof FormData)) {
+  let requestBody = options.body;
+  if (
+    requestBody &&
+    typeof requestBody === 'object' &&
+    !(requestBody instanceof FormData) &&
+    !(requestBody instanceof Blob) &&
+    !(typeof ArrayBuffer !== 'undefined' && requestBody instanceof ArrayBuffer)
+  ) {
+    requestBody = JSON.stringify(requestBody);
+  }
+
+  if (!headers.has('Content-Type') && !(requestBody instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
   }
 
@@ -102,6 +159,7 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
   const response = await fetch(endpoint, {
     ...options,
     headers,
+    body: requestBody,
   });
 
   const contentType = response.headers.get('content-type');
@@ -178,6 +236,17 @@ export const api = {
 
     async createApiKey(name?: string): Promise<{ success: boolean; apiKey: string }> {
       return request('/api/auth/api-keys', {
+        method: 'POST',
+        body: JSON.stringify({ name }),
+      });
+    },
+
+    async listApiKeys(): Promise<{ success: boolean; apiKeys: ApiKeyItem[] }> {
+      return request('/api/auth/api-keys', { method: 'GET' });
+    },
+
+    async rotateApiKey(name?: string): Promise<{ success: boolean; apiKey: string; preview: string; name: string; createdAt: string }> {
+      return request('/api/auth/api-keys/rotate', {
         method: 'POST',
         body: JSON.stringify({ name }),
       });
@@ -384,6 +453,23 @@ export const api = {
       return request('/api/inbox/agents');
     },
 
+    async getMyAgentProfile(): Promise<{
+      success: boolean;
+      agent: Agent | null;
+      canActivate: boolean;
+    }> {
+      return request('/api/inbox/agents/me');
+    },
+
+    async activateMyAgentProfile(): Promise<{
+      success: boolean;
+      agent: Agent;
+    }> {
+      return request('/api/inbox/agents/me/activate', {
+        method: 'POST',
+      });
+    },
+
     async createAgent(payload: {
       displayName: string;
       email: string;
@@ -403,6 +489,8 @@ export const api = {
       optedOut?: boolean;
       marketingConsent?: boolean;
       tag?: string;
+      tags?: string[];
+      assignedAgentId?: string;
       page?: number;
       limit?: number;
     } = {}): Promise<{
@@ -419,10 +507,41 @@ export const api = {
       if (params.optedOut !== undefined) query.set('optedOut', String(params.optedOut));
       if (params.marketingConsent !== undefined) query.set('marketingConsent', String(params.marketingConsent));
       if (params.tag) query.set('tag', params.tag);
+      if (params.tags && params.tags.length > 0) query.set('tags', params.tags.join(','));
+      if (params.assignedAgentId) query.set('assignedAgentId', params.assignedAgentId);
       if (params.page) query.set('page', String(params.page));
       if (params.limit) query.set('limit', String(params.limit));
       const qs = query.toString();
       return request(`/api/contacts${qs ? `?${qs}` : ''}`);
+    },
+
+    async getTags(): Promise<{
+      success: boolean;
+      tags: Array<{ name: string; count: number }>;
+      totalContacts: number;
+    }> {
+      return request('/api/contacts/tags');
+    },
+
+    async deleteContact(contactId: string): Promise<{ success: boolean; message: string }> {
+      return request(`/api/contacts/${contactId}`, {
+        method: 'DELETE',
+      });
+    },
+
+    async bulkOperation(payload: {
+      action: 'addTags' | 'removeTags' | 'updateStage' | 'assignAgent' | 'delete';
+      contactIds: string[];
+      payload?: any;
+    }): Promise<{
+      success: boolean;
+      action: string;
+      modifiedCount: number;
+    }> {
+      return request('/api/contacts/bulk', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
     },
 
     async getContact(contactId: string): Promise<{ success: boolean; contact: Contact }> {
@@ -562,6 +681,8 @@ export const api = {
       templateId: string;
       segmentId?: string;
       audience?: any;
+      templateParameters?: string[];
+      templateHeaderImage?: string;
       schedule?: { isScheduled: boolean; scheduledAt?: string };
     }): Promise<{ success: boolean; campaign: Campaign }> {
       return request('/api/campaigns', {
@@ -689,17 +810,110 @@ export const api = {
       return request(`/api/templates/${id}`);
     },
 
+    async getTemplateDefaults(id: string): Promise<{ success: boolean; defaults: TemplateDefaults }> {
+      return request(`/api/templates/${id}/defaults`);
+    },
+
+    async updateTemplateDefaults(
+      id: string,
+      defaults: TemplateDefaults
+    ): Promise<{ success: boolean; template: Template; defaults: TemplateDefaults }> {
+      return request(`/api/templates/${id}/defaults`, {
+        method: 'PUT',
+        body: JSON.stringify({ defaults }),
+      });
+    },
+
     async createTemplate(payload: {
       name: string;
       language: string;
       category: string;
       components: any[];
+      mediaAssetId?: string;
+      defaults?: TemplateDefaults;
       submit?: boolean;
     }): Promise<{ success: boolean; template: Template }> {
       return request('/api/templates', {
         method: 'POST',
         body: JSON.stringify(payload),
       });
+    },
+
+    async updateTemplate(
+      id: string,
+      payload: {
+        name?: string;
+        language?: string;
+        category?: string;
+        components?: any[];
+        mediaAssetId?: string | null;
+        defaults?: TemplateDefaults;
+        submit?: boolean;
+      }
+    ): Promise<{ success: boolean; template: Template; submission?: any }> {
+      return request(`/api/templates/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+    },
+
+    async uploadMedia(formData: FormData): Promise<{
+      success: boolean;
+      asset: {
+        mediaAssetId: string;
+        originalFilename: string;
+        detectedMimeType: string;
+        headerFormat: 'IMAGE' | 'VIDEO' | 'DOCUMENT';
+        sizeBytes: number;
+        url: string;
+      };
+    }> {
+      return request('/api/templates/media/upload', {
+        method: 'POST',
+        body: formData,
+      });
+    },
+
+    async getMetaSampleHandle(assetId: string): Promise<{
+      success: boolean;
+      handle: string;
+      expiresAt: string;
+      wabaId: string;
+      reused: boolean;
+    }> {
+      return request(`/api/templates/media/${assetId}/meta-sample-handle`, {
+        method: 'POST',
+      });
+    },
+
+    async deleteMedia(assetId: string): Promise<{ success: boolean; message: string }> {
+      clearTemplateMediaBlobCache(assetId);
+      return request(`/api/templates/media/${assetId}`, {
+        method: 'DELETE',
+      });
+    },
+
+    async getMediaBlob(assetId: string, forceFresh = false): Promise<Blob> {
+      if (!forceFresh) {
+        const cached = templateMediaBlobCache.get(assetId);
+        if (cached && Date.now() - cached.timestamp < BLOB_CACHE_TTL_MS) {
+          return cached.blob;
+        }
+      }
+
+      const blob = await requestBlob(`/api/templates/media/${assetId}`);
+
+      if (templateMediaBlobCache.size >= MAX_BLOB_CACHE_SIZE) {
+        const oldestKey = templateMediaBlobCache.keys().next().value;
+        if (oldestKey) templateMediaBlobCache.delete(oldestKey);
+      }
+      templateMediaBlobCache.set(assetId, { blob, timestamp: Date.now() });
+
+      return blob;
+    },
+
+    clearMediaBlobCache(assetId?: string): void {
+      clearTemplateMediaBlobCache(assetId);
     },
 
     async validateDraft(payload: any): Promise<{ success: boolean; valid: boolean; errors?: string[] }> {
@@ -722,8 +936,43 @@ export const api = {
       });
     },
 
-    async getSubmissionStatus(id: string): Promise<{ success: boolean; status: string; state: any }> {
-      return request(`/api/templates/${id}/status`);
+    async getSubmissionStatus(id: string): Promise<{ success: boolean; status: string; state: any; submissionState?: any }> {
+      return request(`/api/templates/${id}/status?live=true`);
+    },
+
+    async deleteTemplate(
+      id: string,
+      options: { deleteFromMeta?: boolean; force?: boolean } = {}
+    ): Promise<{
+      success: boolean;
+      message?: string;
+      deletedLocal?: boolean;
+      deletedMeta?: boolean;
+      error?: string;
+      code?: string;
+      resolutionSteps?: string[];
+      activeCampaigns?: Array<{ id: string; name: string; status: string }>;
+      details?: Record<string, unknown>;
+    }> {
+      const search = new URLSearchParams();
+      if (options.deleteFromMeta) search.set('deleteFromMeta', 'true');
+      if (options.force) search.set('force', 'true');
+      const qs = search.toString() ? `?${search.toString()}` : '';
+      return request(`/api/templates/${id}${qs}`, {
+        method: 'DELETE',
+      });
+    },
+
+    async getLogs(params: { templateId?: string; templateName?: string; limit?: number } = {}): Promise<{
+      success: boolean;
+      logs: TemplateSentLog[];
+    }> {
+      const query = new URLSearchParams();
+      if (params.templateId) query.set('templateId', params.templateId);
+      if (params.templateName) query.set('templateName', params.templateName);
+      if (params.limit) query.set('limit', String(params.limit));
+      const qs = query.toString();
+      return request(`/api/templates/logs${qs ? `?${qs}` : ''}`);
     },
   },
 
@@ -963,9 +1212,10 @@ export const api = {
       return request('/api/whatsapp/onboarding/status');
     },
 
-    async checkHealth(): Promise<{ success: boolean; health: any }> {
+    async checkHealth(body?: { accountId?: string; wabaId?: string }): Promise<AccountHealthVerificationResult> {
       return request('/api/whatsapp/onboarding/health-check', {
         method: 'POST',
+        body: body ? JSON.stringify(body) : undefined,
       });
     },
 
@@ -976,6 +1226,35 @@ export const api = {
       return request(`/api/whatsapp/onboarding/phone-numbers/${phoneNumberId}/register`, {
         method: 'POST',
         body: JSON.stringify({ pin }),
+      });
+    },
+
+    async connectTestAccount(payload: {
+      accessToken: string;
+      phoneNumberId: string;
+      wabaId: string;
+      label?: string;
+    }): Promise<{ success: boolean; account: any; number: any }> {
+      return request('/api/whatsapp/onboarding/connect-test-account', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+
+    async disconnectAccount(): Promise<{ success: boolean; message: string }> {
+      return request('/api/whatsapp/onboarding/disconnect', {
+        method: 'POST',
+      });
+    },
+
+    async sendTestMessage(payload: {
+      recipientPhone: string;
+      messageText?: string;
+      phoneNumberId?: string;
+    }): Promise<{ success: boolean; messageId: string; recipientId: string }> {
+      return request('/api/whatsapp/onboarding/test-send', {
+        method: 'POST',
+        body: JSON.stringify(payload),
       });
     },
   },
@@ -1365,6 +1644,15 @@ export const api = {
       return request<{ success: boolean; message: string; result: any }>(`/api/interactive-experiences/${id}/test-send`, {
         method: 'POST',
         body: JSON.stringify({ to, whatsappNumberId }),
+      });
+    },
+  },
+
+  public: {
+    async sendMessage(payload: PublicMessagePayload): Promise<PublicMessageResponse> {
+      return request<PublicMessageResponse>('/api/public/v1/messages', {
+        method: 'POST',
+        body: JSON.stringify(payload),
       });
     },
   },

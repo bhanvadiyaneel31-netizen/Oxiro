@@ -70,6 +70,8 @@ const defaultTestFiles = [
   path.resolve(__dirname, '../test/inbox.test.ts'),
   path.resolve(__dirname, '../test/inbox_media.test.ts'),
   path.resolve(__dirname, '../test/chats_package10_recovery.test.ts'),
+  path.resolve(__dirname, '../test/phase1_security_regression.test.ts'),
+  path.resolve(__dirname, '../test/outbound_blocking_and_eligibility.test.ts'),
 ];
 
 const testFiles = process.argv.slice(2).length > 0

@@ -21,6 +21,9 @@ export interface IOutboundIdempotencyLedger extends Document {
   reconciledAt?: Date;
   reconciliationSource?: string;
   providerMediaId?: string;
+  whatsappNumberId?: Types.ObjectId;
+  mediaUploadedAt?: Date;
+  uploadProvenance?: string;
   messageId?: string;
   internalMessageId?: Types.ObjectId;
   responsePayload?: Record<string, unknown>;
@@ -86,6 +89,18 @@ const OutboundIdempotencyLedgerSchema = new Schema<IOutboundIdempotencyLedger>(
       trim: true,
     },
     providerMediaId: {
+      type: String,
+      trim: true,
+    },
+    whatsappNumberId: {
+      type: Schema.Types.ObjectId,
+      ref: 'WhatsAppNumber',
+      index: true,
+    },
+    mediaUploadedAt: {
+      type: Date,
+    },
+    uploadProvenance: {
       type: String,
       trim: true,
     },

@@ -28,8 +28,12 @@ export const createFollowUp = async (req: Request, res: Response): Promise<void>
       dueAt,
       priority,
       type,
+      idempotencyKey,
       metadata,
     } = req.body;
+
+    const headerKey = req.headers['idempotency-key'] as string | undefined;
+    const effectiveIdempotencyKey = idempotencyKey || headerKey;
 
     if (!contactId || !title || !dueAt) {
       res.status(400).json({
@@ -51,6 +55,7 @@ export const createFollowUp = async (req: Request, res: Response): Promise<void>
       dueAt,
       priority,
       type,
+      idempotencyKey: effectiveIdempotencyKey,
       metadata,
     });
 

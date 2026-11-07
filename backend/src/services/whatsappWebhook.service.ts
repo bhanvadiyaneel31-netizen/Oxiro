@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { logger } from '../utils/logger';
 
 /**
@@ -250,15 +251,21 @@ export class WhatsAppWebhookService {
       return null;
     }
 
-    if (mode === 'subscribe' && token === expectedToken) {
+    if (!mode || !token || mode !== 'subscribe') {
+      logger.warn('Meta WhatsApp Webhook subscription verification failed. Invalid mode or missing token.');
+      return null;
+    }
+
+    // Constant-time timing-safe comparison on equal-length SHA-256 digests
+    const expectedHash = crypto.createHash('sha256').update(expectedToken, 'utf8').digest();
+    const actualHash = crypto.createHash('sha256').update(token, 'utf8').digest();
+
+    if (crypto.timingSafeEqual(actualHash, expectedHash)) {
       logger.info('Meta WhatsApp Webhook subscription verified successfully.');
       return challenge || '';
     }
 
-    logger.warn('Meta WhatsApp Webhook subscription verification failed. Token mismatch or invalid mode.', {
-      receivedMode: mode,
-      receivedTokenProvided: Boolean(token),
-    });
+    logger.warn('Meta WhatsApp Webhook subscription verification failed. Token mismatch.');
     return null;
   }
 

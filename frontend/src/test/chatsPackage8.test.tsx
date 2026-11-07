@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { ChatPanel } from '../components/inbox/ChatPanel';
 import { ContactDetails } from '../components/inbox/ContactDetails';
 import { MessageComposer } from '../components/inbox/MessageComposer';
@@ -497,155 +497,55 @@ describe('Chats Package 8 — Team Collaboration, Canned Responses & Tagging', (
   // =========================================================================
   // 4. CUSTOMER 360 INLINE TAG MANAGEMENT
   // =========================================================================
-  describe('4. Customer 360 inline tag management in ContactDetails', () => {
-    it('renders existing contact tags with remove buttons and add tag input', async () => {
+  describe('4. Customer 360 CRM panel in ContactDetails (Wababa layout)', () => {
+    it('verifies Additional Oxiro Details and inline tag editor are removed completely from ContactDetails', async () => {
       render(<ContactDetails conversation={mockConversation} />);
 
       await waitFor(() => {
-        expect(screen.getByTestId('contact-tags-editor')).toBeInTheDocument();
-        expect(screen.getByTestId('contact-tag-vip')).toBeInTheDocument();
-        expect(screen.getByTestId('contact-tag-enterprise')).toBeInTheDocument();
-        expect(screen.getByTestId('contact-tag-input')).toBeInTheDocument();
+        expect(screen.getByText('Devin Martinez')).toBeInTheDocument();
       });
+
+      // Additional Oxiro Details and Tags editor should NOT be present
+      expect(screen.queryByTestId('contact-tags-editor')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('contact-tag-input')).not.toBeInTheDocument();
+      expect(screen.queryByText(/additional oxiro details/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/whatsapp compliance/i)).not.toBeInTheDocument();
     });
 
-    it('adds a valid new tag, persists via API, and updates display', async () => {
-      vi.mocked(api.contacts.updateContact).mockResolvedValue({
-        success: true,
-        contact: {
-          _id: 'contact_pkg8_1',
-          name: 'Devin Martinez',
-          phone: '+15551234567',
-          tags: ['vip', 'enterprise', 'priority'],
-          stage: 'LEAD',
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        },
-      } as any);
-
-      render(<ContactDetails conversation={mockConversation} />);
+    it('renders the 7 Wababa CRM sections in order with History as the final section', async () => {
+      const { container } = render(<ContactDetails conversation={mockConversation} />);
 
       await waitFor(() => {
-        expect(screen.getByTestId('contact-tag-input')).toBeInTheDocument();
+        expect(screen.getByText('Devin Martinez')).toBeInTheDocument();
       });
 
-      const tagInput = screen.getByTestId('contact-tag-input');
-      const addBtn = screen.getByTestId('contact-tag-add-btn');
+      // 1. Profile
+      expect(screen.getByText('Devin Martinez')).toBeInTheDocument();
+      expect(screen.getByText('+15551234567')).toBeInTheDocument();
 
-      fireEvent.change(tagInput, { target: { value: 'priority' } });
-      fireEvent.click(addBtn);
+      // 2. Expected Business
+      expect(screen.getByText(/expected business/i)).toBeInTheDocument();
 
-      await waitFor(() => {
-        expect(api.contacts.updateContact).toHaveBeenCalledWith('contact_pkg8_1', {
-          tags: ['vip', 'enterprise', 'priority'],
-        });
-        expect(screen.getByTestId('contact-tag-priority')).toBeInTheDocument();
-      });
-    });
+      // 3. Sales Stage
+      expect(screen.getByText(/sales stage/i)).toBeInTheDocument();
 
-    it('prevents adding empty or duplicate tags (case-insensitive deduplication)', async () => {
-      render(<ContactDetails conversation={mockConversation} />);
+      // 4. Follow-up Steps
+      expect(screen.getByText(/follow-up steps/i)).toBeInTheDocument();
 
-      await waitFor(() => {
-        expect(screen.getByTestId('contact-tag-input')).toBeInTheDocument();
-      });
+      // 5. Notes
+      expect(screen.getByText(/notes/i)).toBeInTheDocument();
 
-      const tagInput = screen.getByTestId('contact-tag-input');
-      const addBtn = screen.getByTestId('contact-tag-add-btn');
+      // 6. Scheduled Messages
+      expect(screen.getByText('SCHEDULED MESSAGES')).toBeInTheDocument();
 
-      // Attempt empty tag
-      fireEvent.change(tagInput, { target: { value: '   ' } });
-      fireEvent.click(addBtn);
-      expect(api.contacts.updateContact).not.toHaveBeenCalled();
+      // 7. History
+      expect(screen.getByText('HISTORY')).toBeInTheDocument();
 
-      // Attempt duplicate tag with different casing ('VIP')
-      fireEvent.change(tagInput, { target: { value: 'VIP' } });
-      fireEvent.click(addBtn);
-      expect(api.contacts.updateContact).not.toHaveBeenCalled();
-      expect(screen.getByTestId('contact-tag-error-banner')).toBeInTheDocument();
-      expect(screen.getByText(/Tag "VIP" already exists/i)).toBeInTheDocument();
-    });
-
-    it('removes a tag, persists via API, and updates display', async () => {
-      vi.mocked(api.contacts.updateContact).mockResolvedValue({
-        success: true,
-        contact: {
-          _id: 'contact_pkg8_1',
-          name: 'Devin Martinez',
-          phone: '+15551234567',
-          tags: ['vip'], // 'enterprise' removed
-          stage: 'LEAD',
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        },
-      } as any);
-
-      render(<ContactDetails conversation={mockConversation} />);
-
-      await waitFor(() => {
-        expect(screen.getByTestId('remove-tag-enterprise-btn')).toBeInTheDocument();
-      });
-
-      const removeBtn = screen.getByTestId('remove-tag-enterprise-btn');
-      fireEvent.click(removeBtn);
-
-      await waitFor(() => {
-        expect(api.contacts.updateContact).toHaveBeenCalledWith('contact_pkg8_1', {
-          tags: ['vip'],
-        });
-        expect(screen.queryByTestId('contact-tag-enterprise')).not.toBeInTheDocument();
-        expect(screen.getByTestId('contact-tag-vip')).toBeInTheDocument();
-      });
-    });
-
-    it('rolls back tag state and shows error banner if API update fails', async () => {
-      vi.mocked(api.contacts.updateContact).mockRejectedValue(new Error('Network error'));
-
-      render(<ContactDetails conversation={mockConversation} />);
-
-      await waitFor(() => {
-        expect(screen.getByTestId('contact-tag-input')).toBeInTheDocument();
-      });
-
-      const tagInput = screen.getByTestId('contact-tag-input');
-      const addBtn = screen.getByTestId('contact-tag-add-btn');
-
-      fireEvent.change(tagInput, { target: { value: 'new-tag' } });
-      fireEvent.click(addBtn);
-
-      await waitFor(() => {
-        expect(screen.getByTestId('contact-tag-error-banner')).toBeInTheDocument();
-        expect(screen.getByText('Network error')).toBeInTheDocument();
-        // Tag must not remain added
-        expect(screen.queryByTestId('contact-tag-new-tag')).not.toBeInTheDocument();
-      });
-    });
-
-    it('updates tags reactively when receiving contact.updated SSE event', async () => {
-      render(<ContactDetails conversation={mockConversation} />);
-
-      await waitFor(() => {
-        expect(screen.getByTestId('contact-tag-vip')).toBeInTheDocument();
-      });
-
-      // Broadcast SSE event with updated tags
-      act(() => {
-        for (const cb of sseCallbacks) {
-          cb({
-            type: 'contact.updated',
-            data: {
-              contactId: 'contact_pkg8_1',
-              tags: ['wholesale', 'premium'],
-            },
-          });
-        }
-      });
-
-      await waitFor(() => {
-        expect(screen.getByTestId('contact-tag-wholesale')).toBeInTheDocument();
-        expect(screen.getByTestId('contact-tag-premium')).toBeInTheDocument();
-        expect(screen.queryByTestId('contact-tag-enterprise')).not.toBeInTheDocument();
-      });
+      // Verify that History card is the last child section in the sidebar
+      const sections = container.querySelectorAll('.contact-details-sidebar > .details-section');
+      expect(sections.length).toBeGreaterThan(0);
+      const lastSection = sections[sections.length - 1];
+      expect(lastSection).toHaveClass('timeline-history-card');
     });
   });
 });

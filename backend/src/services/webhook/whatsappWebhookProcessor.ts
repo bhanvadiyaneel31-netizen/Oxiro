@@ -246,6 +246,7 @@ export class WhatsAppWebhookProcessor {
 
       // Meta 24-hour customer service conversation window
       const conversationWindowUntil = new Date(messageDate.getTime() + 24 * 60 * 60 * 1000);
+      const serviceWindowExpiresAt = conversationWindowUntil;
 
       // ----------------------------------------------------------------------
       // TRANSACTION INITIALIZATION (MANDATORY IN PRODUCTION)
@@ -285,10 +286,22 @@ export class WhatsAppWebhookProcessor {
       const optOutResult = optOutService.detectOptOut(textBody);
       const reOptInResult = optOutService.detectReOptIn(textBody);
 
+      // Candidate matching: Meta sends wa_id as pure digits (e.g. "919426722427"),
+      // while contacts may be stored with or without leading "+".
+      const cleanDigits = senderWaId ? senderWaId.replace(/\D/g, '') : '';
+      const phoneCandidates: string[] = [];
+      if (senderWaId) phoneCandidates.push(senderWaId);
+      if (cleanDigits && !phoneCandidates.includes(cleanDigits)) {
+        phoneCandidates.push(cleanDigits);
+      }
+      if (cleanDigits && !phoneCandidates.includes('+' + cleanDigits)) {
+        phoneCandidates.push('+' + cleanDigits);
+      }
+
       let contact = await Contact.findOne(
         {
           tenantId,
-          phone: senderWaId,
+          phone: { $in: phoneCandidates },
         },
         null,
         session ? { session } : {}
@@ -296,9 +309,7 @@ export class WhatsAppWebhookProcessor {
 
       if (contact) {
         const updates: Record<string, unknown> = {
-          lastInboundAt: messageDate,
           lastActivityAt: messageDate,
-          conversationWindowUntil,
         };
 
         if (senderProfileName && (!contact.name || contact.name !== senderProfileName)) {
@@ -355,16 +366,20 @@ export class WhatsAppWebhookProcessor {
           );
         }
 
+        // Monotonic forward-only window update using $max to guard against out-of-order regression
         const updatedContact = await Contact.findOneAndUpdate(
           {
             _id: contact._id,
-            $or: [
-              { lastInboundAt: { $lte: messageDate } },
-              { lastInboundAt: { $exists: false } },
-              { lastInboundAt: null },
-            ],
           },
-          { $set: updates },
+          {
+            $set: updates,
+            $max: {
+              lastInboundAt: messageDate,
+              lastInboundMessageAt: messageDate,
+              conversationWindowUntil,
+              serviceWindowExpiresAt,
+            },
+          },
           { returnDocument: 'after', ...(session ? { session } : {}) }
         );
         if (updatedContact) {
@@ -423,8 +438,10 @@ export class WhatsAppWebhookProcessor {
             utilityConsent: false,
             authenticationConsent: false,
             lastInboundAt: messageDate,
+            lastInboundMessageAt: messageDate,
             lastOutboundAt: undefined,
             conversationWindowUntil,
+            serviceWindowExpiresAt,
             lastActivityAt: messageDate,
           });
           await newContact.save(session ? { session } : {});
@@ -432,7 +449,7 @@ export class WhatsAppWebhookProcessor {
         } catch (contactErr: any) {
           if (contactErr?.code === 11000) {
             contact = await Contact.findOne(
-              { tenantId, phone: senderWaId },
+              { tenantId, phone: { $in: phoneCandidates } },
               null,
               session ? { session } : {}
             );
@@ -536,10 +553,16 @@ export class WhatsAppWebhookProcessor {
               },
               {
                 $set: {
-                  lastMessageAt: messageDate,
-                  conversationWindowUntil,
                   status: 'OPEN',
-                  lastInboundMessageId: messageId,
+                  ...(messageDate >= (conversation.lastInboundMessageAt || conversation.lastMessageAt || 0)
+                    ? { lastInboundMessageId: messageId }
+                    : {}),
+                },
+                $max: {
+                  lastMessageAt: messageDate,
+                  lastInboundMessageAt: messageDate,
+                  conversationWindowUntil,
+                  serviceWindowExpiresAt,
                 },
                 $push: {
                   processedInboundMessageIds: {
@@ -572,11 +595,17 @@ export class WhatsAppWebhookProcessor {
               },
               {
                 $set: {
-                  lastMessageAt: messageDate,
-                  conversationWindowUntil,
                   status: 'OPEN',
-                  lastInboundMessageId: messageId,
+                  ...(messageDate >= (conversation.lastInboundMessageAt || conversation.lastMessageAt || 0)
+                    ? { lastInboundMessageId: messageId }
+                    : {}),
                   ...(conversation.firstInboundAt ? {} : { firstInboundAt: messageDate }),
+                },
+                $max: {
+                  lastMessageAt: messageDate,
+                  lastInboundMessageAt: messageDate,
+                  conversationWindowUntil,
+                  serviceWindowExpiresAt,
                 },
                 $inc: { unreadCount: 1 },
                 $push: {
@@ -645,7 +674,9 @@ export class WhatsAppWebhookProcessor {
             whatsappNumberId,
             status: 'OPEN',
             lastMessageAt: messageDate,
+            lastInboundMessageAt: messageDate,
             conversationWindowUntil,
+            serviceWindowExpiresAt,
             unreadCount: 1,
             unreadInboundMessageIds: [messageId],
             firstInboundAt: messageDate,
@@ -704,10 +735,16 @@ export class WhatsAppWebhookProcessor {
                   },
                   {
                     $set: {
-                      lastMessageAt: messageDate,
-                      conversationWindowUntil,
                       status: 'OPEN',
-                      lastInboundMessageId: messageId,
+                      ...(messageDate >= (conversation.lastInboundMessageAt || conversation.lastMessageAt || 0)
+                        ? { lastInboundMessageId: messageId }
+                        : {}),
+                    },
+                    $max: {
+                      lastMessageAt: messageDate,
+                      lastInboundMessageAt: messageDate,
+                      conversationWindowUntil,
+                      serviceWindowExpiresAt,
                     },
                     $push: {
                       processedInboundMessageIds: {
@@ -728,10 +765,17 @@ export class WhatsAppWebhookProcessor {
                   },
                   {
                     $set: {
-                      lastMessageAt: messageDate,
-                      conversationWindowUntil,
                       status: 'OPEN',
-                      lastInboundMessageId: messageId,
+                      ...(messageDate >= (conversation.lastInboundMessageAt || conversation.lastMessageAt || 0)
+                        ? { lastInboundMessageId: messageId }
+                        : {}),
+                      ...(conversation.firstInboundAt ? {} : { firstInboundAt: messageDate }),
+                    },
+                    $max: {
+                      lastMessageAt: messageDate,
+                      lastInboundMessageAt: messageDate,
+                      conversationWindowUntil,
+                      serviceWindowExpiresAt,
                     },
                     $inc: { unreadCount: 1 },
                     $push: {
@@ -821,6 +865,7 @@ export class WhatsAppWebhookProcessor {
               mediaId: img.id,
               mimeType: img.mime_type,
               sha256: img.sha256,
+              uploadProvenance: 'INBOUND_CUSTOMER_MEDIA',
             };
             if (img.caption) content.caption = img.caption;
           }
@@ -834,6 +879,7 @@ export class WhatsAppWebhookProcessor {
               mediaId: aud.id,
               mimeType: aud.mime_type,
               sha256: aud.sha256,
+              uploadProvenance: 'INBOUND_CUSTOMER_MEDIA',
             };
           }
           break;
@@ -846,6 +892,7 @@ export class WhatsAppWebhookProcessor {
               mediaId: vid.id,
               mimeType: vid.mime_type,
               sha256: vid.sha256,
+              uploadProvenance: 'INBOUND_CUSTOMER_MEDIA',
             };
             if (vid.caption) content.caption = vid.caption;
           }
@@ -860,6 +907,7 @@ export class WhatsAppWebhookProcessor {
               mimeType: doc.mime_type,
               filename: doc.filename,
               sha256: doc.sha256,
+              uploadProvenance: 'INBOUND_CUSTOMER_MEDIA',
             };
             if (doc.caption) content.caption = doc.caption;
           }
@@ -1185,6 +1233,30 @@ export class WhatsAppWebhookProcessor {
           }
         }
 
+        const effectiveWindowUntil =
+          conversation.serviceWindowExpiresAt ||
+          conversation.conversationWindowUntil ||
+          conversationWindowUntil;
+        const isServiceWindowOpen = Boolean(
+          effectiveWindowUntil && new Date(effectiveWindowUntil).getTime() > Date.now()
+        );
+        const effectiveLastInboundAt = conversation.lastInboundMessageAt || messageDate;
+
+        // Developer diagnostics logging (strictly zero secret & zero PII exposure)
+        const maskedSender = senderWaId
+          ? `${senderWaId.slice(0, 4)}***${senderWaId.slice(-3)}`
+          : 'UNKNOWN';
+        logger.info(`🔍 [WebhookDiagnostics] Inbound message evaluated:`, {
+          wabaId,
+          phoneNumberId,
+          maskedSender,
+          messageId,
+          messageType: normalizedType,
+          messageDateUTC: messageDate.toISOString(),
+          serviceWindowExpiresAtUTC: effectiveWindowUntil.toISOString(),
+          isServiceWindowOpen,
+        });
+
         // Emit realtime message event to tenant (strictly post-commit)
         inboxEventsService.emitToTenant(tenantId, 'message.received', {
           conversationId: String(conversation._id),
@@ -1192,11 +1264,19 @@ export class WhatsAppWebhookProcessor {
           message: serializeMessage(messageDoc, resolvedQuotedMsg),
           direction: 'INBOUND',
           type: normalizedType,
+          conversationWindowUntil: effectiveWindowUntil,
+          serviceWindowExpiresAt: effectiveWindowUntil,
+          lastInboundMessageAt: effectiveLastInboundAt,
+          isServiceWindowOpen,
         });
         inboxEventsService.emitToTenant(tenantId, 'conversation.updated', {
           conversationId: String(conversation._id),
           unreadCount: conversation.unreadCount,
           lastMessageAt: conversation.lastMessageAt,
+          conversationWindowUntil: effectiveWindowUntil,
+          serviceWindowExpiresAt: effectiveWindowUntil,
+          lastInboundMessageAt: effectiveLastInboundAt,
+          isServiceWindowOpen,
           isMarkedUnread: conversation.isMarkedUnread || false,
           updatedAt: conversation.updatedAt,
         });

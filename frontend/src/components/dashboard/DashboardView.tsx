@@ -75,11 +75,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigate }) => {
       {/* Top Banner */}
       <div className="dashboard-header-row">
         <div>
-          <h2 className="dashboard-greeting">
-            Welcome back, <span className="greeting-highlight">{user?.displayName || 'Agent'}</span>
-          </h2>
+          <h1 className="dashboard-greeting">Workspace Overview</h1>
           <p className="dashboard-tenant-info">
-            Workspace: <strong>{tenant?.name || 'Default Workspace'}</strong> ({user?.role || 'AGENT'} role)
+            Real-time performance, revenue, and WhatsApp channel health
           </p>
         </div>
 

@@ -14,6 +14,7 @@ export interface AcquireOutboundClaimOptions {
   conversationId: Types.ObjectId;
   requestFingerprint: string;
   agentId?: Types.ObjectId;
+  whatsappNumberId?: Types.ObjectId;
   leaseDurationMs?: number;
 }
 
@@ -61,7 +62,12 @@ export class OutboundIdempotencyService {
     language?: string;
     parameters?: string[];
     headerImage?: string | Record<string, any>;
+    headerVideo?: string | Record<string, any>;
+    headerDocument?: string | Record<string, any>;
     carouselCards?: any[] | string;
+    limitedTimeOffer?: any;
+    couponCode?: string;
+    buttons?: any[] | string;
     replyToMessageId?: string | Types.ObjectId;
   }): string {
     const canonical = {
@@ -80,10 +86,31 @@ export class OutboundIdempotencyService {
           ? params.headerImage
           : JSON.stringify(params.headerImage)
         : '',
+      headerVideo: params.headerVideo
+        ? typeof params.headerVideo === 'string'
+          ? params.headerVideo
+          : JSON.stringify(params.headerVideo)
+        : '',
+      headerDocument: params.headerDocument
+        ? typeof params.headerDocument === 'string'
+          ? params.headerDocument
+          : JSON.stringify(params.headerDocument)
+        : '',
       carouselCards: params.carouselCards
         ? typeof params.carouselCards === 'string'
           ? params.carouselCards
           : JSON.stringify(params.carouselCards)
+        : '',
+      limitedTimeOffer: params.limitedTimeOffer
+        ? typeof params.limitedTimeOffer === 'string'
+          ? params.limitedTimeOffer
+          : JSON.stringify(params.limitedTimeOffer)
+        : '',
+      couponCode: (params.couponCode || '').trim(),
+      buttons: params.buttons
+        ? typeof params.buttons === 'string'
+          ? params.buttons
+          : JSON.stringify(params.buttons)
         : '',
       replyToMessageId: params.replyToMessageId ? String(params.replyToMessageId) : '',
     };
@@ -235,6 +262,7 @@ export class OutboundIdempotencyService {
             requestFingerprint,
             conversationId,
             agentId,
+            whatsappNumberId: options.whatsappNumberId,
             status: 'PROCESSING',
             claimId,
             leaseExpiresAt,
@@ -387,7 +415,19 @@ export class OutboundIdempotencyService {
     idempotencyKey: string;
     claimId: string;
     providerMediaId: string;
+    whatsappNumberId?: Types.ObjectId;
+    mediaUploadedAt?: Date;
+    uploadProvenance?: string;
   }): Promise<void> {
+    const updateSet: Record<string, unknown> = {
+      providerMediaId: options.providerMediaId,
+      mediaUploadedAt: options.mediaUploadedAt || new Date(),
+      uploadProvenance: options.uploadProvenance || 'OXIRIO_OUTBOUND_UPLOAD',
+    };
+    if (options.whatsappNumberId) {
+      updateSet.whatsappNumberId = options.whatsappNumberId;
+    }
+
     await OutboundIdempotencyLedger.updateOne(
       {
         tenantId: options.tenantId,
@@ -395,9 +435,7 @@ export class OutboundIdempotencyService {
         claimId: options.claimId,
       },
       {
-        $set: {
-          providerMediaId: options.providerMediaId,
-        },
+        $set: updateSet,
       }
     );
   }

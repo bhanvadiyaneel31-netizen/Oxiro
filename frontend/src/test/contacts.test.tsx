@@ -128,9 +128,17 @@ describe('Contacts CRM (Slice 4)', () => {
     });
 
     expect(screen.getByTestId('input-search-contacts')).toBeInTheDocument();
+    expect(screen.getByTestId('toolbar-filter-tag')).toBeInTheDocument();
+    expect(screen.getByTestId('btn-more-filters')).toBeInTheDocument();
+    expect(screen.getByTestId('toolbar-filter-followup')).toBeInTheDocument();
+    expect(screen.getByTestId('select-font-density')).toBeInTheDocument();
+    expect(screen.getByTestId('select-rows-per-page')).toBeInTheDocument();
+    expect(screen.getByTestId('btn-add-contact')).toBeInTheDocument();
+
+    // Verify Stage and Compliance filters are accessible via More Filters modal
+    fireEvent.click(screen.getByTestId('btn-more-filters'));
     expect(screen.getByTestId('filter-stage')).toBeInTheDocument();
     expect(screen.getByTestId('filter-compliance')).toBeInTheDocument();
-    expect(screen.getByTestId('btn-add-contact')).toBeInTheDocument();
 
     expect(screen.getByText('Aarav Sharma')).toBeInTheDocument();
     expect(screen.getByText('Priya Patel')).toBeInTheDocument();

@@ -9,6 +9,7 @@ import {
   Contact,
   Conversation,
   Agent,
+  Campaign,
 } from '../../models';
 import { inboxEventsService } from '../inbox/inboxEvents.service';
 import { logger } from '../../utils/logger';
@@ -128,17 +129,53 @@ export class FollowUpService {
       assignedAgentObjectId = agent._id;
     }
 
-    if (params.idempotencyKey) {
+    // 5. Validate campaignId strictly scoped to tenant
+    let campaignObjectId: Types.ObjectId | null = null;
+    if (params.campaignId) {
+      if (!Types.ObjectId.isValid(params.campaignId)) {
+        throw new Error('Invalid campaignId format');
+      }
+      const campaign = await Campaign.findOne({
+        _id: new Types.ObjectId(params.campaignId),
+        tenantId: tenantObjectId,
+      });
+      if (!campaign) {
+        throw new Error('Campaign not found or does not belong to this tenant');
+      }
+      campaignObjectId = campaign._id;
+    }
+
+    // 6. Validate responseId strictly scoped to tenant
+    let responseObjectId: Types.ObjectId | null = null;
+    if (params.responseId) {
+      if (!Types.ObjectId.isValid(params.responseId)) {
+        throw new Error('Invalid responseId format');
+      }
+      const responseDoc = await Response.findOne({
+        _id: new Types.ObjectId(params.responseId),
+        tenantId: tenantObjectId,
+      });
+      if (!responseDoc) {
+        throw new Error('Response not found or does not belong to this tenant');
+      }
+      responseObjectId = responseDoc._id;
+    }
+
+    const cleanIdempotencyKey = params.idempotencyKey && typeof params.idempotencyKey === 'string' && params.idempotencyKey.trim() !== ''
+      ? params.idempotencyKey.trim()
+      : undefined;
+
+    if (cleanIdempotencyKey) {
       const existing = await FollowUp.findOne({
         tenantId: tenantObjectId,
-        idempotencyKey: params.idempotencyKey,
+        idempotencyKey: cleanIdempotencyKey,
       })
         .populate('contactId', 'name phone email avatar')
         .populate('assignedAgentId', 'name displayName email role')
         .lean();
 
       if (existing) {
-        logger.info(`📋 [FollowUpService] Idempotent hit: Follow-up already exists for key ${params.idempotencyKey}`);
+        logger.info(`📋 [FollowUpService] Idempotent hit: Follow-up already exists for key ${cleanIdempotencyKey}`);
         return existing as unknown as IFollowUp;
       }
     }
@@ -147,8 +184,8 @@ export class FollowUpService {
       tenantId: tenantObjectId,
       contactId: contactObjectId,
       conversationId: conversationObjectId,
-      campaignId: params.campaignId && Types.ObjectId.isValid(params.campaignId) ? new Types.ObjectId(params.campaignId) : null,
-      responseId: params.responseId && Types.ObjectId.isValid(params.responseId) ? new Types.ObjectId(params.responseId) : null,
+      campaignId: campaignObjectId,
+      responseId: responseObjectId,
       assignedAgentId: assignedAgentObjectId,
       title: params.title.trim(),
       description: params.description?.trim(),
@@ -156,17 +193,17 @@ export class FollowUpService {
       priority: params.priority || 'MEDIUM',
       status: 'PENDING',
       type: params.type || 'MANUAL_FOLLOWUP',
-      idempotencyKey: params.idempotencyKey || null,
+      idempotencyKey: cleanIdempotencyKey,
       metadata: params.metadata || {},
     });
 
     try {
       await followUp.save();
     } catch (saveErr: any) {
-      if (saveErr?.code === 11000 && params.idempotencyKey) {
+      if (saveErr?.code === 11000 && cleanIdempotencyKey) {
         const existing = await FollowUp.findOne({
           tenantId: tenantObjectId,
-          idempotencyKey: params.idempotencyKey,
+          idempotencyKey: cleanIdempotencyKey,
         })
           .populate('contactId', 'name phone email avatar')
           .populate('assignedAgentId', 'name displayName email role')

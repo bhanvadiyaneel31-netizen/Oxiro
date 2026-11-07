@@ -66,40 +66,66 @@ export class InteractiveExperienceService {
       triggerKeywords: ['start', 'menu', 'help', 'hi', 'hello', 'market'],
       welcomeMessage: {
         headerText: "Welcome to Jasper's Market!",
-        bodyText:
-          "Welcome to Jasper's Market! We offer the freshest produce and groceries delivered directly to your doorstep. How can we help you today?",
+        bodyText: "Welcome to Jasper's Market! What can we help you with today?",
         footerText: 'Select an option below:',
         buttons: [
-          { id: 'shop_online', title: 'Shop online' },
-          { id: 'explore_recipes', title: 'Explore recipes' },
-          { id: 'view_offers', title: 'View current offers' },
+          { id: 'reply-interactive-with-media', title: 'Shop online' },
+          { id: 'reply-media-card-carousel', title: 'Get recipe ideas' },
+          { id: 'reply-offer', title: 'Current promo' },
         ],
       },
       buttonActions: [
         {
-          buttonId: 'shop_online',
-          actionType: 'TEXT',
-          textMessage:
-            'Browse our fresh produce, pantry essentials, and seasonal specialties online at https://jaspersmarket.example.com to place your order!',
+          buttonId: 'reply-interactive-with-media',
+          actionType: 'TEMPLATE',
+          templateName: 'grocery_delivery_utility',
+          templateLanguage: 'en_US',
+          templateHeaderImage: {
+            mediaUrl:
+              'https://scontent.xx.fbcdn.net/mci_ab/uap/asset_manager/id/?ab_b=e&ab_page=AssetManagerID&ab_entry=1530053877871776',
+          },
         },
         {
-          buttonId: 'explore_recipes',
-          actionType: 'TEXT',
-          textMessage:
-            "Explore today's chef-curated recipes featuring fresh seasonal ingredients: https://jaspersmarket.example.com/recipes",
+          buttonId: 'reply-media-card-carousel',
+          actionType: 'TEMPLATE',
+          templateName: 'recipe_media_carousel',
+          templateLanguage: 'en_US',
+          templateCarouselCards: [
+            {
+              cardIndex: 0,
+              headerImage: {
+                mediaUrl:
+                  'https://scontent.xx.fbcdn.net/mci_ab/uap/asset_manager/id/?ab_b=e&ab_page=AssetManagerID&ab_entry=1389202275965231',
+              },
+            },
+            {
+              cardIndex: 1,
+              headerImage: {
+                mediaUrl:
+                  'https://scontent.xx.fbcdn.net/mci_ab/uap/asset_manager/id/?ab_b=e&ab_page=AssetManagerID&ab_entry=3255815791260974',
+              },
+            },
+          ],
         },
         {
-          buttonId: 'view_offers',
-          actionType: 'TEXT',
-          textMessage:
-            'Today only! Use promo code FRESH15 at checkout to receive 15% off fresh fruits and vegetables.',
+          buttonId: 'reply-offer',
+          actionType: 'TEMPLATE',
+          templateName: 'strawberries_limited_offer',
+          templateLanguage: 'en_US',
+          templateHeaderImage: {
+            mediaUrl:
+              'https://scontent.xx.fbcdn.net/mci_ab/uap/asset_manager/id/?ab_b=e&ab_page=AssetManagerID&ab_entry=1393969325614091',
+          },
+          templateCouponCode: 'BERRIES20',
+          templateLimitedTimeOffer: {
+            expirationHours: 48,
+          },
         },
       ],
       fallbackAction: {
         enabled: true,
         actionType: 'TEXT',
-        textMessage:
-          "Thank you for contacting Jasper's Market. Please select one of the options from the menu above or reply to talk to our customer support team.",
+        textMessage: "Welcome to Jasper's Market! What can we help you with today?",
       },
     };
   }
@@ -292,6 +318,23 @@ export class InteractiveExperienceService {
                       );
                     }
                   }
+                }
+              }
+              if (String(comp.type).toUpperCase() === 'LIMITED_TIME_OFFER') {
+                if (String(template.category || '').toUpperCase() !== 'MARKETING') {
+                  throw new Error(
+                    `Limited-time offer template "${template.name}" must have category "MARKETING", but has category "${template.category}".`
+                  );
+                }
+              }
+              if (String(comp.type).toUpperCase() === 'BUTTONS' && Array.isArray(comp.buttons)) {
+                const hasCopyCode = comp.buttons.some(
+                  (b: any) => String(b.type || '').toUpperCase() === 'COPY_CODE'
+                );
+                if (hasCopyCode && (!action.templateCouponCode || action.templateCouponCode.trim() === '')) {
+                  throw new Error(
+                    `Template "${template.name}" has a COPY_CODE button and requires a configured templateCouponCode for button "${action.buttonId}".`
+                  );
                 }
               }
             }
@@ -499,6 +542,23 @@ export class InteractiveExperienceService {
     });
 
     return (result.deletedCount || 0) > 0;
+  }
+
+  /**
+   * Helper to identify if an experience is inspired by Meta's Jasper's Market sample.
+   */
+  public isJaspersMarketExperience(exp: IInteractiveExperience): boolean {
+    if (!exp) return false;
+    if (typeof exp.name === 'string' && exp.name.toLowerCase().includes('jasper')) {
+      return true;
+    }
+    const buttons = exp.welcomeMessage?.buttons || [];
+    return buttons.some(
+      (b) =>
+        b.id === 'reply-interactive-with-media' ||
+        b.id === 'reply-media-card-carousel' ||
+        b.id === 'reply-offer'
+    );
   }
 
   /**
@@ -736,6 +796,42 @@ export class InteractiveExperienceService {
               }
             }
 
+            const ltoComp = (template.components || []).find(
+              (c: any) => String(c.type || '').toUpperCase() === 'LIMITED_TIME_OFFER'
+            );
+            let limitedTimeOfferParam: { expirationTimeMs: number } | undefined = undefined;
+            if (ltoComp) {
+              if (String(template.category || '').toUpperCase() !== 'MARKETING') {
+                logger.warn(
+                  `⚠️ [InteractiveExperience] Template "${template.name}" has category "${template.category}". Only MARKETING limited-time offer templates are supported. Action skipped.`
+                );
+                return {
+                  triggered: false,
+                  skippedReason: `Template "${template.name}" has category "${template.category}". Only MARKETING limited-time offer templates are supported.`,
+                };
+              }
+              let expMs = matchedAction.templateLimitedTimeOffer?.expirationTimeMs;
+              if (!expMs && matchedAction.templateLimitedTimeOffer?.expirationHours) {
+                expMs = Date.now() + matchedAction.templateLimitedTimeOffer.expirationHours * 60 * 60 * 1000;
+              } else if (!expMs) {
+                expMs = Date.now() + 48 * 60 * 60 * 1000;
+              }
+              limitedTimeOfferParam = { expirationTimeMs: expMs };
+            }
+
+            const buttonsComp = (template.components || []).find(
+              (c: any) => String(c.type || '').toUpperCase() === 'BUTTONS'
+            );
+            let couponCodeParam = matchedAction.templateCouponCode;
+            if (buttonsComp && Array.isArray(buttonsComp.buttons)) {
+              const hasCopyCode = buttonsComp.buttons.some(
+                (b: any) => String(b.type || '').toUpperCase() === 'COPY_CODE'
+              );
+              if (hasCopyCode && !couponCodeParam) {
+                couponCodeParam = 'BERRIES20';
+              }
+            }
+
             if (whatsappNumberId) {
               const requiredVars = template.variableCount || 0;
               const providedParams = matchedAction.templateParameters || [];
@@ -759,6 +855,8 @@ export class InteractiveExperienceService {
                 parameters: matchedAction.templateParameters || [],
                 headerImage: matchedAction.templateHeaderImage,
                 carouselCards: matchedAction.templateCarouselCards,
+                limitedTimeOffer: limitedTimeOfferParam,
+                couponCode: couponCodeParam,
                 source: 'AUTOMATION',
                 idempotencyKey,
               });
@@ -824,9 +922,40 @@ export class InteractiveExperienceService {
           throw actionErr;
         }
       } else {
-        // Unknown or unconfigured button ID: execute fallback if enabled
+        // Unknown or unconfigured button ID: execute default welcome for Jasper's Market experience or fallback if configured
         logger.info(`⚠️ [InteractiveExperience] Unrecognized button ID "${replyId}". Evaluating fallback.`);
-        if (experience.fallbackAction?.enabled) {
+        if (this.isJaspersMarketExperience(experience)) {
+          logger.info(`✨ [InteractiveExperience] Unrecognized button ID "${replyId}" on Jasper's Market experience. Re-sending welcome menu.`);
+          const welcomeIdempotencyKey = `interactive_welcome:${messageDoc._id}:${experience._id}`;
+          if (whatsappNumberId) {
+            await whatsappOutboundService.sendInteractiveButtonMessage({
+              tenantId: tenantObjectId,
+              whatsappNumberId,
+              to: contact.phone,
+              bodyText: experience.welcomeMessage.bodyText,
+              headerText: experience.welcomeMessage.headerText,
+              footerText: experience.welcomeMessage.footerText,
+              buttons: experience.welcomeMessage.buttons,
+              source: 'AUTOMATION',
+              idempotencyKey: welcomeIdempotencyKey,
+            });
+
+            await InteractiveExperience.updateOne(
+              { _id: experience._id },
+              {
+                $inc: { executionCount: 1 },
+                $set: { lastTriggeredAt: new Date() },
+              }
+            );
+
+            return {
+              triggered: true,
+              experienceId: String(experience._id),
+              buttonId: replyId,
+              actionExecuted: 'SEND_WELCOME_INTERACTIVE',
+            };
+          }
+        } else if (experience.fallbackAction?.enabled) {
           const fallback = experience.fallbackAction;
           const fallbackIdempotencyKey = `interactive_fallback:${messageDoc._id}:${experience._id}:${replyId}`;
 
@@ -881,27 +1010,41 @@ export class InteractiveExperienceService {
 
       const match = this.findMatchingExperience(activeExperiences, messageText);
 
+      let targetExp: IInteractiveExperience | null = null;
       if (match) {
-        const exp = match.experience;
+        targetExp = match.experience;
         logger.info(
-          `✨ [InteractiveExperience] Deterministic keyword match (${match.matchType}): "${match.matchedKeyword}" for experience "${exp.name}"`
+          `✨ [InteractiveExperience] Deterministic keyword match (${match.matchType}): "${match.matchedKeyword}" for experience "${targetExp.name}"`
         );
-        const welcomeIdempotencyKey = `interactive_welcome:${messageDoc._id}:${exp._id}`;
+      } else {
+        // Meta Jasper's Market sample default behavior: inbound messages that do not match
+        // one of the configured reply IDs receive the welcome menu.
+        const jasperExp = activeExperiences.find((e) => this.isJaspersMarketExperience(e));
+        if (jasperExp) {
+          targetExp = jasperExp;
+          logger.info(
+            `✨ [InteractiveExperience] Default welcome behavior for Jasper's Market experience "${jasperExp.name}" triggered on inbound text.`
+          );
+        }
+      }
+
+      if (targetExp) {
+        const welcomeIdempotencyKey = `interactive_welcome:${messageDoc._id}:${targetExp._id}`;
 
         await whatsappOutboundService.sendInteractiveButtonMessage({
           tenantId: tenantObjectId,
           whatsappNumberId,
           to: contact.phone,
-          bodyText: exp.welcomeMessage.bodyText,
-          headerText: exp.welcomeMessage.headerText,
-          footerText: exp.welcomeMessage.footerText,
-          buttons: exp.welcomeMessage.buttons,
+          bodyText: targetExp.welcomeMessage.bodyText,
+          headerText: targetExp.welcomeMessage.headerText,
+          footerText: targetExp.welcomeMessage.footerText,
+          buttons: targetExp.welcomeMessage.buttons,
           source: 'AUTOMATION',
           idempotencyKey: welcomeIdempotencyKey,
         });
 
         await InteractiveExperience.updateOne(
-          { _id: exp._id },
+          { _id: targetExp._id },
           {
             $inc: { executionCount: 1 },
             $set: { lastTriggeredAt: new Date() },
@@ -910,7 +1053,7 @@ export class InteractiveExperienceService {
 
         return {
           triggered: true,
-          experienceId: String(exp._id),
+          experienceId: String(targetExp._id),
           actionExecuted: 'SEND_WELCOME_INTERACTIVE',
         };
       }

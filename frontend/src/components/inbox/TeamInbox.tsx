@@ -14,6 +14,25 @@ import { useAuth } from '../../context/AuthContext';
 import { ConversationList } from './ConversationList';
 import { ChatPanel } from './ChatPanel';
 import { ContactDetails } from './ContactDetails';
+import {
+  Send,
+  FileText,
+  Radio,
+  MessageSquare,
+  Users,
+  UserCheck,
+  DollarSign,
+  Zap,
+  ChevronRight,
+} from 'lucide-react';
+import './TeamInbox.css';
+
+export const DEFAULT_CHATS_WIDTH = 320;
+export const MIN_CHATS_WIDTH = 240;
+export const MAX_CHATS_WIDTH = 520;
+export const MIN_CONVERSATION_WIDTH = 360;
+export const CRM_PANEL_WIDTH = 370;
+export const CHATS_WIDTH_STORAGE_KEY = 'oxiro_chats_list_width';
 
 export const TeamInbox: React.FC = () => {
   const { user } = useAuth();
@@ -40,6 +59,136 @@ export const TeamInbox: React.FC = () => {
   const [selectedCampaign, setSelectedCampaign] = useState<string>('ALL');
   const [filterOptions, setFilterOptions] = useState<InboxFilterOptions | null>(null);
   const [filterError, setFilterError] = useState<string | null>(null);
+  const [isContactDetailsOpen, setIsContactDetailsOpen] = useState<boolean>(true);
+  const [isMetricsRailCollapsed, setIsMetricsRailCollapsed] = useState<boolean>(false);
+
+  // Horizontal Resizing State between Chats List & Conversation Panel
+  const [chatsWidth, setChatsWidth] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem(CHATS_WIDTH_STORAGE_KEY);
+      if (saved) {
+        const parsed = parseInt(saved, 10);
+        if (!isNaN(parsed) && parsed >= MIN_CHATS_WIDTH && parsed <= MAX_CHATS_WIDTH) {
+          return parsed;
+        }
+      }
+    } catch {
+      // Graceful fallback if localStorage is unavailable
+    }
+    return DEFAULT_CHATS_WIDTH;
+  });
+  const [isResizingChats, setIsResizingChats] = useState<boolean>(false);
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
+  const dragStartXRef = useRef<number>(0);
+  const dragStartWidthRef = useRef<number>(DEFAULT_CHATS_WIDTH);
+
+  // Persist chatsWidth changes to localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem(CHATS_WIDTH_STORAGE_KEY, String(chatsWidth));
+    } catch {
+      // Storage unavailable or quota exceeded
+    }
+  }, [chatsWidth]);
+
+  // Window resize handler: ensure conversation panel has at least MIN_CONVERSATION_WIDTH
+  useEffect(() => {
+    const handleWindowResize = () => {
+      if (!workspaceRef.current) return;
+      const workspaceWidth = workspaceRef.current.clientWidth;
+      const crmWidth = isContactDetailsOpen ? CRM_PANEL_WIDTH : 0;
+      const maxAllowed = workspaceWidth - crmWidth - MIN_CONVERSATION_WIDTH;
+      if (maxAllowed >= MIN_CHATS_WIDTH && chatsWidth > maxAllowed) {
+        setChatsWidth(Math.floor(maxAllowed));
+      }
+    };
+
+    window.addEventListener('resize', handleWindowResize);
+    return () => window.removeEventListener('resize', handleWindowResize);
+  }, [chatsWidth, isContactDetailsOpen]);
+
+  // Pointer move and pointer up listeners during active dragging
+  useEffect(() => {
+    if (!isResizingChats) return;
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const delta = e.clientX - dragStartXRef.current;
+      let newWidth = dragStartWidthRef.current + delta;
+
+      // Bound within min & max constraints
+      newWidth = Math.max(MIN_CHATS_WIDTH, Math.min(MAX_CHATS_WIDTH, newWidth));
+
+      // Ensure conversation panel doesn't get squeezed below MIN_CONVERSATION_WIDTH
+      if (workspaceRef.current) {
+        const workspaceWidth = workspaceRef.current.clientWidth;
+        const crmWidth = isContactDetailsOpen ? CRM_PANEL_WIDTH : 0;
+        const maxAllowed = workspaceWidth - crmWidth - MIN_CONVERSATION_WIDTH;
+        if (maxAllowed >= MIN_CHATS_WIDTH) {
+          newWidth = Math.min(newWidth, maxAllowed);
+        }
+      }
+
+      setChatsWidth(Math.round(newWidth));
+    };
+
+    const handlePointerUp = () => {
+      setIsResizingChats(false);
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+    };
+  }, [isResizingChats, isContactDetailsOpen]);
+
+  // Handle pointer down on resizer divider
+  const handleResizerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+    setIsResizingChats(true);
+    dragStartXRef.current = e.clientX;
+    dragStartWidthRef.current = chatsWidth;
+
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'col-resize';
+  };
+
+  // Keyboard accessibility on the resizer separator
+  const handleResizerKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    let delta = 0;
+    if (e.key === 'ArrowLeft') {
+      delta = -16;
+    } else if (e.key === 'ArrowRight') {
+      delta = 16;
+    } else if (e.key === 'Home') {
+      setChatsWidth(MIN_CHATS_WIDTH);
+      return;
+    } else if (e.key === 'End') {
+      setChatsWidth(MAX_CHATS_WIDTH);
+      return;
+    } else if (e.key === 'Enter') {
+      setChatsWidth(DEFAULT_CHATS_WIDTH);
+      return;
+    } else {
+      return;
+    }
+
+    e.preventDefault();
+    setChatsWidth((prev) => Math.max(MIN_CHATS_WIDTH, Math.min(MAX_CHATS_WIDTH, prev + delta)));
+  };
+
+  const handleResizerDoubleClick = () => {
+    setChatsWidth(DEFAULT_CHATS_WIDTH);
+  };
 
   // Stale request tracking
   const requestIdRef = useRef(0);
@@ -306,6 +455,9 @@ export const TeamInbox: React.FC = () => {
       if (type === 'message.received') {
         const incomingMsg = data.message || data;
         const convId = incomingMsg?.conversationId || data.conversationId;
+        const windowExpiresAt = data.serviceWindowExpiresAt || data.conversationWindowUntil;
+        const lastInboundAt = data.lastInboundMessageAt;
+        const isWindowOpen = data.isServiceWindowOpen;
 
         // If for the currently open conversation, append without duplicating
         if (convId && convId === selectedConvIdRef.current) {
@@ -317,6 +469,20 @@ export const TeamInbox: React.FC = () => {
             );
             if (exists) return prev;
             return [...prev, incomingMsg];
+          });
+
+          // Refresh selected conversation with updated 24h customer service window
+          setSelectedConversation((prev) => {
+            if (!prev || prev._id !== convId) return prev;
+            return {
+              ...prev,
+              lastMessagePreview: incomingMsg.body || prev.lastMessagePreview,
+              lastMessageAt: incomingMsg.createdAt || new Date().toISOString(),
+              unreadCount: 0,
+              ...(windowExpiresAt ? { conversationWindowUntil: windowExpiresAt, serviceWindowExpiresAt: windowExpiresAt } : {}),
+              ...(lastInboundAt ? { lastInboundMessageAt: lastInboundAt } : {}),
+              ...(typeof isWindowOpen === 'boolean' ? { isServiceWindowOpen: isWindowOpen } : {}),
+            };
           });
         }
 
@@ -336,6 +502,9 @@ export const TeamInbox: React.FC = () => {
             lastMessagePreview: incomingMsg.body || conv.lastMessagePreview,
             lastMessageAt: incomingMsg.createdAt || new Date().toISOString(),
             unreadCount: isCurrentlyActive ? 0 : conv.unreadCount + 1,
+            ...(windowExpiresAt ? { conversationWindowUntil: windowExpiresAt, serviceWindowExpiresAt: windowExpiresAt } : {}),
+            ...(lastInboundAt ? { lastInboundMessageAt: lastInboundAt } : {}),
+            ...(typeof isWindowOpen === 'boolean' ? { isServiceWindowOpen: isWindowOpen } : {}),
           };
           // Move updated to top
           const [moved] = updated.splice(index, 1);
@@ -570,6 +739,17 @@ export const TeamInbox: React.FC = () => {
         setConversations((prev) =>
           prev.map((c) => (c._id === res.conversation._id ? res.conversation : c))
         );
+        api.inbox.getFilterOptions().then((opts) => {
+          if (opts.success) {
+            setFilterOptions({
+              stages: opts.stages,
+              tags: opts.tags,
+              agents: opts.agents,
+              campaigns: opts.campaigns,
+              operationalStatuses: opts.operationalStatuses,
+            });
+          }
+        }).catch(() => {});
       }
     } catch (err: any) {
       alert(`Assignment failed: ${err.message}`);
@@ -642,55 +822,153 @@ export const TeamInbox: React.FC = () => {
   };
 
   return (
-    <div style={{ display: 'flex', width: '100%', height: '100%', overflow: 'hidden', minHeight: 0 }}>
-      <ConversationList
-        conversations={conversations}
-        selectedId={selectedConversation?._id || null}
-        onSelect={handleSelectConversation}
-        isLoading={isLoadingConversations}
-        isLoadingMore={isLoadingMoreConversations}
-        hasMore={hasMore}
-        onLoadMore={() => nextCursor && loadConversations(nextCursor, true)}
-        onRefresh={() => loadConversations()}
-        activeFilter={activeFilter}
-        onFilterChange={(filter) => setActiveFilter(filter)}
-        searchQuery={searchQuery}
-        onSearchChange={(q) => setSearchQuery(q)}
-        operationalStatus={operationalStatus}
-        onOperationalStatusChange={(s) => setOperationalStatus(s)}
-        selectedAgent={selectedAgent}
-        onAgentChange={(ag) => setSelectedAgent(ag)}
-        selectedStage={selectedStage}
-        onStageChange={(st) => setSelectedStage(st)}
-        selectedTag={selectedTag}
-        onTagChange={(t) => setSelectedTag(t)}
-        selectedCampaign={selectedCampaign}
-        onCampaignChange={(c) => setSelectedCampaign(c)}
-        filterOptions={filterOptions}
-        onClearFilters={handleClearAllFilters}
-        filterError={filterError}
-      />
+    <div
+      ref={workspaceRef}
+      className={`team-inbox-workspace ${isResizingChats ? 'resizing' : ''}`}
+      aria-label="WhatsApp CRM Workspace"
+    >
+      <div
+        className={`team-inbox-chats-panel ${selectedConversation ? 'hidden-mobile' : ''}`}
+        style={{ width: `${chatsWidth}px` }}
+      >
+        <ConversationList
+          conversations={conversations}
+          selectedId={selectedConversation?._id || null}
+          onSelect={handleSelectConversation}
+          isLoading={isLoadingConversations}
+          isLoadingMore={isLoadingMoreConversations}
+          hasMore={hasMore}
+          onLoadMore={() => nextCursor && loadConversations(nextCursor, true)}
+          onRefresh={() => loadConversations()}
+          activeFilter={activeFilter}
+          onFilterChange={(filter) => setActiveFilter(filter)}
+          searchQuery={searchQuery}
+          onSearchChange={(q) => setSearchQuery(q)}
+          operationalStatus={operationalStatus}
+          onOperationalStatusChange={(s) => setOperationalStatus(s)}
+          selectedAgent={selectedAgent}
+          onAgentChange={(ag) => setSelectedAgent(ag)}
+          selectedStage={selectedStage}
+          onStageChange={(st) => setSelectedStage(st)}
+          selectedTag={selectedTag}
+          onTagChange={(t) => setSelectedTag(t)}
+          selectedCampaign={selectedCampaign}
+          onCampaignChange={(c) => setSelectedCampaign(c)}
+          filterOptions={filterOptions}
+          onClearFilters={handleClearAllFilters}
+          filterError={filterError}
+        />
+      </div>
 
-      <ChatPanel
-        conversation={selectedConversation}
-        messages={messages}
-        isLoadingMessages={isLoadingMessages}
-        hasMoreMessages={hasMoreMessages}
-        isLoadingOlderMessages={isLoadingOlderMessages}
-        olderMessagesError={olderMessagesError}
-        onLoadOlderMessages={loadOlderMessages}
-        onSendMessage={handleSendMessage}
-        onSendMedia={handleSendMedia}
-        onAssignToMe={handleAssignToMe}
-        onAssignTeammate={handleAssignTeammate}
-        onUnassign={handleUnassign}
-        onResolve={handleResolve}
-        onReopen={handleReopen}
-        onMarkUnread={handleMarkUnread}
-        agents={filterOptions?.agents || []}
-      />
+      {/* Draggable Vertical Splitter between Chats List and Conversation Panel */}
+      <div
+        className={`team-inbox-resizer ${isResizingChats ? 'resizing' : ''}`}
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize Chats List"
+        aria-valuenow={chatsWidth}
+        aria-valuemin={MIN_CHATS_WIDTH}
+        aria-valuemax={MAX_CHATS_WIDTH}
+        tabIndex={0}
+        title="Drag to resize Chats and Conversation panels, double-click to reset"
+        onPointerDown={handleResizerPointerDown}
+        onKeyDown={handleResizerKeyDown}
+        onDoubleClick={handleResizerDoubleClick}
+      >
+        <div className="resizer-line" />
+        <div className="resizer-handle" />
+      </div>
 
-      <ContactDetails conversation={selectedConversation} />
+      <div className={`team-inbox-conversation-panel ${!selectedConversation ? 'hidden-mobile' : ''}`}>
+        <ChatPanel
+          conversation={selectedConversation}
+          messages={messages}
+          isLoadingMessages={isLoadingMessages}
+          hasMoreMessages={hasMoreMessages}
+          isLoadingOlderMessages={isLoadingOlderMessages}
+          olderMessagesError={olderMessagesError}
+          onLoadOlderMessages={loadOlderMessages}
+          onSendMessage={handleSendMessage}
+          onSendMedia={handleSendMedia}
+          onAssignToMe={handleAssignToMe}
+          onAssignTeammate={handleAssignTeammate}
+          onUnassign={handleUnassign}
+          onResolve={handleResolve}
+          onReopen={handleReopen}
+          onMarkUnread={handleMarkUnread}
+          agents={filterOptions?.agents || []}
+          isContactDetailsOpen={isContactDetailsOpen}
+          onToggleContactDetails={() => setIsContactDetailsOpen((prev) => !prev)}
+          onBackToChats={() => setSelectedConversation(null)}
+        />
+      </div>
+
+      <div className={`team-inbox-contact-panel ${!isContactDetailsOpen ? 'collapsed' : ''}`}>
+        <ContactDetails
+          conversation={selectedConversation}
+          onClose={() => setIsContactDetailsOpen(false)}
+        />
+      </div>
+
+      {/* Far-Right Compact Metrics Rail (Wababa Today Stats) */}
+      <aside
+        className={`team-inbox-metrics-rail ${isMetricsRailCollapsed ? 'collapsed' : ''}`}
+        aria-label="Today Metrics"
+      >
+        <div className="metrics-rail-header">
+          <span className="metrics-rail-title">TODAY</span>
+        </div>
+        <div className="metrics-rail-items">
+          <div className="metric-rail-item" title="0 Sent">
+            <Send size={13} className="metric-icon" />
+            <span className="metric-val">0</span>
+            <span className="metric-lbl">SENT</span>
+          </div>
+          <div className="metric-rail-item" title="0 Templates">
+            <FileText size={13} className="metric-icon" />
+            <span className="metric-val">0</span>
+            <span className="metric-lbl">TEMPLATES</span>
+          </div>
+          <div className="metric-rail-item" title="0 Broadcasts">
+            <Radio size={13} className="metric-icon" />
+            <span className="metric-val">0</span>
+            <span className="metric-lbl">BROADCASTS</span>
+          </div>
+          <div className="metric-rail-item" title="0 Chats">
+            <MessageSquare size={13} className="metric-icon" />
+            <span className="metric-val">0</span>
+            <span className="metric-lbl">CHATS</span>
+          </div>
+          <div className="metric-rail-item" title="0 Clients">
+            <UserCheck size={13} className="metric-icon" />
+            <span className="metric-val">0</span>
+            <span className="metric-lbl">CLIENTS</span>
+          </div>
+          <div className="metric-rail-item" title="0 Leads">
+            <Users size={13} className="metric-icon" />
+            <span className="metric-val">0</span>
+            <span className="metric-lbl">LEADS</span>
+          </div>
+          <div className="metric-rail-item highlight" title="₹0.00 Spend">
+            <DollarSign size={13} className="metric-icon" />
+            <span className="metric-val">₹0.00</span>
+            <span className="metric-lbl">SPEND</span>
+          </div>
+          <div className="metric-rail-item" title="10K Limit">
+            <Zap size={13} className="metric-icon" />
+            <span className="metric-val">10K</span>
+            <span className="metric-lbl">LIMIT</span>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="metrics-rail-collapse-btn"
+          title={isMetricsRailCollapsed ? 'Expand metrics' : 'Collapse metrics'}
+          onClick={() => setIsMetricsRailCollapsed((prev) => !prev)}
+        >
+          <ChevronRight size={14} className={isMetricsRailCollapsed ? 'rotated' : ''} />
+        </button>
+      </aside>
     </div>
   );
 };

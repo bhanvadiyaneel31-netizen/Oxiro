@@ -28,6 +28,9 @@ export interface IConversation extends Document {
   metadata?: IConversationMetadata;
   lastMessageAt?: Date;
   conversationWindowUntil?: Date;
+  serviceWindowExpiresAt?: Date;
+  lastInboundMessageAt?: Date;
+  isServiceWindowOpen?: boolean;
   lastInboundMessageId?: string;
   unreadInboundMessageIds?: string[];
   processedInboundMessageIds?: string[];
@@ -125,6 +128,14 @@ const ConversationSchema = new Schema<IConversation>(
     conversationWindowUntil: {
       type: Date,
     },
+    serviceWindowExpiresAt: {
+      type: Date,
+      index: true,
+    },
+    lastInboundMessageAt: {
+      type: Date,
+      index: true,
+    },
     lastInboundMessageId: {
       type: String,
       trim: true,
@@ -154,8 +165,16 @@ const ConversationSchema = new Schema<IConversation>(
   },
   {
     timestamps: true,
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true },
   }
 );
+
+// Virtual for real-time customer service window status
+ConversationSchema.virtual('isServiceWindowOpen').get(function (this: IConversation) {
+  const expiresAt = this.serviceWindowExpiresAt || this.conversationWindowUntil;
+  return Boolean(expiresAt && new Date(expiresAt).getTime() > Date.now());
+});
 
 // Required indexes
 ConversationSchema.index({ tenantId: 1, contactId: 1 });
@@ -166,6 +185,7 @@ ConversationSchema.index({ tenantId: 1, assignmentStatus: 1, lastMessageAt: -1 }
 ConversationSchema.index({ tenantId: 1, lastMessageAt: -1, _id: -1 });
 ConversationSchema.index({ tenantId: 1, isBotPaused: 1, botPausedUntil: 1 });
 ConversationSchema.index({ tenantId: 1, isMarkedUnread: 1, lastMessageAt: -1 });
+ConversationSchema.index({ tenantId: 1, serviceWindowExpiresAt: 1 });
 
 
 export const Conversation =

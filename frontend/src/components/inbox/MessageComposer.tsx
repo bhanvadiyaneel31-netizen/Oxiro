@@ -3,20 +3,30 @@ import {
   Send,
   Bookmark,
   AlertCircle,
+  AlertTriangle,
   Loader2,
   FileText,
   Clock,
-  RotateCw,
-  MessageCircle,
   Paperclip,
   X,
   Image as ImageIcon,
   Film,
   Music,
+  Bold,
+  Italic,
+  Strikethrough,
+  Code,
+  List,
+  Smile,
+  Languages,
+  Calendar,
+  Mic,
 } from 'lucide-react';
 import type { Conversation, Template, SendHumanMessagePayload, CannedResponse } from '../../types';
 import { api } from '../../api/client';
+import { useAuth } from '../../context/AuthContext';
 import { CannedResponsesModal } from './CannedResponsesModal';
+import { SendTemplateModal } from './SendTemplateModal';
 
 export interface MessageComposerProps {
   conversation?: Conversation | null;
@@ -59,10 +69,24 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
   onCancelReply,
 }) => {
   // Free-form state
+  const { user } = useAuth();
   const [text, setText] = useState('');
   const [isSending, setIsSending] = useState(false);
+  const [isActivatingProfile, setIsActivatingProfile] = useState(false);
   const [isCannedModalOpen, setIsCannedModalOpen] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+
+  const handleActivateProfile = async () => {
+    setIsActivatingProfile(true);
+    try {
+      await api.inbox.activateMyAgentProfile();
+      setSendError(null);
+    } catch (err: any) {
+      setSendError(err.message || 'Failed to activate agent profile');
+    } finally {
+      setIsActivatingProfile(false);
+    }
+  };
 
   // Slash commands and canned responses state (Package 8)
   const [cannedResponses, setCannedResponses] = useState<CannedResponse[]>([]);
@@ -78,12 +102,63 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
   const [mediaType, setMediaType] = useState<'IMAGE' | 'VIDEO' | 'AUDIO' | 'DOCUMENT'>('DOCUMENT');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Formatting & Emoji state
+  const [showEmojiPicker, setShowEmojiPicker] = useState<boolean>(false);
+
+  const applyFormatting = (prefix: string, suffix: string = prefix) => {
+    const el = textareaRef.current;
+    if (!el) return;
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    const selected = text.substring(start, end);
+    const replacement = `${prefix}${selected || 'text'}${suffix}`;
+    const newText = text.substring(0, start) + replacement + text.substring(end);
+    setText(newText);
+    setTimeout(() => {
+      el.focus();
+      el.setSelectionRange(
+        start + prefix.length,
+        start + prefix.length + (selected ? selected.length : 4)
+      );
+    }, 0);
+  };
+
+  const applyListFormatting = () => {
+    const el = textareaRef.current;
+    if (!el) return;
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    const selected = text.substring(start, end);
+    const lines = selected.split('\n').map((l) => (l.startsWith('• ') ? l : `• ${l}`)).join('\n');
+    const newText = text.substring(0, start) + (lines || '• ') + text.substring(end);
+    setText(newText);
+    setTimeout(() => {
+      el.focus();
+      el.setSelectionRange(start + (lines ? lines.length : 2), start + (lines ? lines.length : 2));
+    }, 0);
+  };
+
+  const insertEmoji = (emoji: string) => {
+    const el = textareaRef.current;
+    if (!el) {
+      setText((prev) => prev + emoji);
+      return;
+    }
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    const newText = text.substring(0, start) + emoji + text.substring(end);
+    setText(newText);
+    setShowEmojiPicker(false);
+    setTimeout(() => {
+      el.focus();
+      el.setSelectionRange(start + emoji.length, start + emoji.length);
+    }, 0);
+  };
+
   // Template state
   const [templates, setTemplates] = useState<Template[]>([]);
   const [isLoadingTemplates, setIsLoadingTemplates] = useState(false);
-  const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
-  const [parameters, setParameters] = useState<string[]>([]);
-  const [isTemplateMode, setIsTemplateMode] = useState(false);
+  const [isTemplateModalOpen, setIsTemplateModalOpen] = useState(false);
 
   // Authoritative window state from backend
   const [authoritativeWindow, setAuthoritativeWindow] = useState<{
@@ -105,14 +180,19 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
 
   // Compute live window status combining authoritative response and conversation timestamp
   const effectiveWindowUntil = useMemo(() => {
-    if (authoritativeWindow?.windowUntil) {
-      return authoritativeWindow.windowUntil;
+    const convUntil = conversation?.serviceWindowExpiresAt || conversation?.conversationWindowUntil;
+    const convDate = convUntil ? new Date(convUntil) : null;
+    const authDate = authoritativeWindow?.windowUntil ? new Date(authoritativeWindow.windowUntil) : null;
+
+    if (convDate && authDate) {
+      return convDate.getTime() > authDate.getTime() ? convDate : authDate;
     }
-    if (conversation?.conversationWindowUntil) {
-      return new Date(conversation.conversationWindowUntil);
-    }
-    return null;
-  }, [authoritativeWindow?.windowUntil, conversation?.conversationWindowUntil]);
+    return authDate || convDate || null;
+  }, [
+    authoritativeWindow?.windowUntil,
+    conversation?.serviceWindowExpiresAt,
+    conversation?.conversationWindowUntil,
+  ]);
 
   const isWindowActive = useMemo(() => {
     // If no conversation was passed (e.g. standalone test/usage), default to active window
@@ -140,11 +220,6 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
           canSendFreeForm: Boolean(res.canSendFreeForm),
           optedOut: Boolean(res.optedOut),
         });
-
-        // Automatically set first template as selected if none is selected
-        if (res.templates && res.templates.length > 0 && !selectedTemplateId) {
-          setSelectedTemplateId(res.templates[0]._id);
-        }
       }
     } catch (err: any) {
       // Non-fatal, fallback to conversation properties
@@ -152,88 +227,16 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
     } finally {
       setIsLoadingTemplates(false);
     }
-  }, [conversation?._id, selectedTemplateId]);
+  }, [conversation?._id]);
+
+  const convWindowTimestamp =
+    conversation?.serviceWindowExpiresAt || conversation?.conversationWindowUntil;
 
   useEffect(() => {
     fetchEligibleTemplates();
-  }, [fetchEligibleTemplates]);
+  }, [fetchEligibleTemplates, convWindowTimestamp]);
 
-  // If contact opted out, show the disabled input row with opt-out alert.
-  // Otherwise, if window is expired, force template mode.
-  const effectiveTemplateMode = !contactOptedOut && (!isWindowActive || isTemplateMode);
 
-  // Selected template object
-  const selectedTemplate = useMemo(() => {
-    return templates.find((t) => t._id === selectedTemplateId) || null;
-  }, [templates, selectedTemplateId]);
-
-  // Required parameter count for selected template
-  const variableCount = useMemo(() => {
-    if (!selectedTemplate) return 0;
-    return computeVariableCount(selectedTemplate);
-  }, [selectedTemplate]);
-
-  // Ensure parameters array matches variableCount
-  useEffect(() => {
-    if (variableCount > 0) {
-      setParameters((prev) => {
-        const next = [...prev];
-        if (next.length < variableCount) {
-          while (next.length < variableCount) {
-            next.push('');
-          }
-        } else if (next.length > variableCount) {
-          next.length = variableCount;
-        }
-        return next;
-      });
-    } else {
-      setParameters([]);
-    }
-  }, [variableCount]);
-
-  const handleParamChange = (index: number, value: string) => {
-    setParameters((prev) => {
-      const copy = [...prev];
-      copy[index] = value;
-      return copy;
-    });
-  };
-
-  // Preview renderer
-  const preview = useMemo(() => {
-    if (!selectedTemplate) return null;
-
-    let header: string | undefined;
-    let body = '';
-    let footer: string | undefined;
-    const buttons: Array<{ type: string; text: string }> = [];
-
-    const substitute = (rawText: string) =>
-      rawText.replace(/\{\{(\d+)\}\}/g, (_match, digits) => {
-        const idx = parseInt(digits, 10) - 1;
-        const val = parameters[idx];
-        return val && val.trim() !== '' ? val : `{{${digits}}}`;
-      });
-
-    if (selectedTemplate.components) {
-      for (const comp of selectedTemplate.components) {
-        if (comp.type === 'HEADER' && comp.text) {
-          header = substitute(comp.text);
-        } else if (comp.type === 'BODY' && comp.text) {
-          body = substitute(comp.text);
-        } else if (comp.type === 'FOOTER' && comp.text) {
-          footer = substitute(comp.text);
-        } else if (comp.type === 'BUTTONS' && Array.isArray(comp.buttons)) {
-          for (const btn of comp.buttons) {
-            buttons.push({ type: btn.type, text: btn.text });
-          }
-        }
-      }
-    }
-
-    return { header, body, footer, buttons };
-  }, [selectedTemplate, parameters]);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -400,47 +403,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
     }
   };
 
-  // Template send
-  const handleTemplateSend = async () => {
-    if (!selectedTemplate || isSending || disabled || contactOptedOut) return;
 
-    // Validate parameters
-    for (let i = 0; i < variableCount; i++) {
-      const val = (parameters[i] || '').trim();
-      if (!val) {
-        setSendError(`Please provide a value for parameter {{${i + 1}}}`);
-        return;
-      }
-      if (val.length > 1024) {
-        setSendError(`Parameter {{${i + 1}}} exceeds maximum length of 1024 characters`);
-        return;
-      }
-    }
-
-    setIsSending(true);
-    setSendError(null);
-    try {
-      const payload: SendHumanMessagePayload = {
-        type: 'TEMPLATE',
-        templateId: selectedTemplate._id,
-        templateName: selectedTemplate.name,
-        language: selectedTemplate.language,
-        parameters: parameters.map((p) => p.trim()),
-        idempotencyKey: `inbox_tpl_${selectedTemplate._id}_${Date.now()}`,
-        ...(replyingToMessage ? { replyToMessageId: replyingToMessage._id } : {}),
-      };
-      await onSendMessage(payload);
-      // Reset parameters
-      setParameters(new Array(variableCount).fill(''));
-      if (onCancelReply) {
-        onCancelReply();
-      }
-    } catch (err: any) {
-      setSendError(err.message || 'Failed to send template message.');
-    } finally {
-      setIsSending(false);
-    }
-  };
 
   // Fetch canned responses for slash commands
   const fetchCannedResponses = useCallback(async () => {
@@ -584,9 +547,9 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
     const hours = Math.floor(totalMinutes / 60);
     const minutes = totalMinutes % 60;
     if (hours > 0) {
-      return `${hours}h ${minutes}m remaining`;
+      return `${hours}h ${minutes}m left`;
     }
-    return `${minutes}m remaining`;
+    return `${minutes}m left`;
   }, [effectiveWindowUntil, now]);
 
   const activeError = sendError || error;
@@ -603,472 +566,468 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
         </div>
       )}
 
-      {/* 2. Service Window Status Banner */}
-      {!contactOptedOut && (
+      {/* 2. Error Feedback */}
+      {activeError && !contactOptedOut && !isTemplateModalOpen && (
         <div
-          className={`composer-window-banner ${isWindowActive ? 'open' : 'expired'}`}
+          className="compliance-warning-banner"
+          role="alert"
+          data-testid="composer-error-banner"
+          style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flex: 1 }}>
+            <AlertCircle size={16} style={{ flexShrink: 0 }} />
+            <span>
+              {activeError.toLowerCase().includes('no active agent profile')
+                ? user?.role === 'ADMIN'
+                  ? 'Authenticated user has no active agent profile in this workspace. As a workspace administrator, you can activate your workspace agent profile to assign conversations and send replies.'
+                  : 'Authenticated user has no active agent profile in this workspace. Please contact your workspace administrator to assign an active agent profile.'
+                : activeError}
+            </span>
+          </div>
+          {activeError.toLowerCase().includes('no active agent profile') && user?.role === 'ADMIN' && (
+            <button
+              type="button"
+              className="btn-primary"
+              data-testid="activate-agent-profile-btn"
+              style={{ fontSize: '0.78rem', padding: '0.25rem 0.6rem', marginLeft: 'auto' }}
+              disabled={isActivatingProfile}
+              onClick={handleActivateProfile}
+            >
+              {isActivatingProfile ? <Loader2 size={12} className="animate-spin" /> : null}
+              <span>Activate Profile</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* 3. Expired Banner ABOVE composer card (Matching Wababa Image 3) */}
+      {!contactOptedOut && !isWindowActive && (
+        <div
+          className="composer-expired-banner expired"
           data-testid="service-window-banner"
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-            <Clock size={14} />
-            {isWindowActive ? (
-              <span>
-                <strong>24h Service Window Active:</strong> Free-form messaging permitted ({windowTimeString}).
-              </span>
-            ) : (
-              <span>
-                <strong>24h Service Window Expired:</strong> WhatsApp policy requires sending an approved template to continue contact.
-              </span>
-            )}
+          <div className="expired-banner-left">
+            <AlertTriangle size={14} className="expired-banner-icon" />
+            <span className="expired-banner-text">
+              24h window closed · Template required
+            </span>
+            <span className="sr-only">24h Service Window Expired</span>
           </div>
 
           <button
             type="button"
-            className="btn-ghost"
-            style={{ fontSize: '0.72rem', padding: '0.15rem 0.4rem', height: 'auto' }}
-            onClick={fetchEligibleTemplates}
-            title="Refresh window eligibility from server"
-            disabled={isLoadingTemplates}
+            className="btn-use-template-header"
+            onClick={() => {
+              setIsTemplateModalOpen(true);
+              if (templates.length === 0) {
+                fetchEligibleTemplates();
+              }
+            }}
+            disabled={disabled}
+            data-testid="use-template-modal-btn"
+            aria-label="Use Template"
           >
-            <RotateCw size={12} className={isLoadingTemplates ? 'animate-spin' : ''} />
-            <span>Refresh</span>
+            <FileText size={13} />
+            <span>Template</span>
           </button>
         </div>
       )}
 
-      {/* 3. Error Feedback */}
-      {activeError && !contactOptedOut && (
-        <div className="compliance-warning-banner" role="alert" data-testid="composer-error-banner">
-          <AlertCircle size={16} style={{ flexShrink: 0 }} />
-          <span>{activeError}</span>
-        </div>
-      )}
-
-      {/* 4. Mode Switcher (Visible only when window is active and contact not opted out) */}
-      {isWindowActive && !contactOptedOut && (
-        <div className="composer-toolbar" style={{ justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', gap: '0.5rem' }}>
-            <button
-              type="button"
-              className={`btn-ghost ${!isTemplateMode ? 'active' : ''}`}
-              style={{
-                fontSize: '0.78rem',
-                padding: '0.2rem 0.5rem',
-                fontWeight: !isTemplateMode ? 600 : 400,
-                color: !isTemplateMode ? 'var(--accent-wa)' : undefined,
-              }}
-              onClick={() => {
-                setIsTemplateMode(false);
-                setSendError(null);
-              }}
-              disabled={disabled}
+      {/* 4. Wababa-Style Unified Composer Card */}
+      <div className={`composer-wababa-card ${!isWindowActive ? 'window-expired' : ''}`}>
+        {/* Top Header inside card: Countdown Pill + Formatting Tools (ONLY WHEN WINDOW ACTIVE - Image 1) */}
+        {!contactOptedOut && isWindowActive && (
+          <div className="composer-top-row">
+            <div
+              className="composer-window-banner open"
+              data-testid="service-window-banner"
             >
-              <MessageCircle size={14} />
-              <span>Free-form</span>
-            </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                <Clock size={12} style={{ color: '#f59e0b', flexShrink: 0 }} />
+                <span style={{ fontSize: '0.74rem', fontWeight: 500, color: '#f59e0b' }}>
+                  Reply window: {windowTimeString}
+                </span>
+                <span className="sr-only">24h Service Window Active</span>
+              </div>
+            </div>
 
+            {/* Right: Inline Formatting Tools */}
+            <div className="composer-formatting-tools" aria-label="Formatting Toolbar">
+              <button
+                type="button"
+                className="composer-format-btn"
+                title="Bold (*text*)"
+                onClick={() => applyFormatting('*')}
+                disabled={disabled || isSending}
+              >
+                <Bold size={13} />
+              </button>
+              <button
+                type="button"
+                className="composer-format-btn"
+                title="Italic (_text_)"
+                onClick={() => applyFormatting('_')}
+                disabled={disabled || isSending}
+              >
+                <Italic size={13} />
+              </button>
+              <button
+                type="button"
+                className="composer-format-btn"
+                title="Strikethrough (~text~)"
+                onClick={() => applyFormatting('~')}
+                disabled={disabled || isSending}
+              >
+                <Strikethrough size={13} />
+              </button>
+              <button
+                type="button"
+                className="composer-format-btn"
+                title="Code (`text`)"
+                onClick={() => applyFormatting('`')}
+                disabled={disabled || isSending}
+              >
+                <Code size={13} />
+              </button>
+              <button
+                type="button"
+                className="composer-format-btn"
+                title="Bullet List"
+                onClick={applyListFormatting}
+                disabled={disabled || isSending}
+              >
+                <List size={13} />
+              </button>
+              <div style={{ position: 'relative' }}>
+                <button
+                  type="button"
+                  className={`composer-format-btn ${showEmojiPicker ? 'active' : ''}`}
+                  title="Insert Emoji"
+                  onClick={() => setShowEmojiPicker((prev) => !prev)}
+                  disabled={disabled || isSending}
+                >
+                  <Smile size={13} />
+                </button>
+                {showEmojiPicker && (
+                  <div className="quick-emoji-picker-popover">
+                    {['👍', '🙏', '😊', '👋', '🎉', '🔥', '✅', '❤️', '💼', '📍', '⭐', '🤝'].map((emoji) => (
+                      <button
+                        key={emoji}
+                        type="button"
+                        className="quick-emoji-item"
+                        onClick={() => insertEmoji(emoji)}
+                      >
+                        {emoji}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+      {/* 5. Main Composer Content */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+        {replyingToMessage && (
+          <div className="composer-reply-preview" data-testid="composer-reply-preview">
+            <div className="reply-preview-border" />
+            <div className="reply-preview-body">
+              <div className="reply-preview-header">
+                <span className="reply-preview-sender">
+                  Replying to {replyingToMessage.direction === 'OUTBOUND' ? 'You' : (conversation?.contactId?.name || 'Customer')}
+                </span>
+                {onCancelReply && (
+                  <button
+                    type="button"
+                    className="reply-preview-close-btn"
+                    data-testid="composer-cancel-reply-btn"
+                    aria-label="Cancel reply"
+                    title="Cancel reply"
+                    onClick={onCancelReply}
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+              <div className="reply-preview-text">
+                {replyingToMessage.body ||
+                  replyingToMessage.caption ||
+                  (replyingToMessage.type ? `[${replyingToMessage.type}]` : 'Message')}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {selectedFile && (
+          <div className="composer-attachment-preview" data-testid="composer-attachment-preview">
+            <div className="attachment-preview-left">
+              {filePreviewUrl ? (
+                <img
+                  src={filePreviewUrl}
+                  alt="Preview"
+                  className="attachment-thumbnail"
+                  data-testid="attachment-thumbnail-preview"
+                />
+              ) : (
+                <div className="attachment-icon-pill" data-testid="attachment-icon-pill">
+                  {mediaType === 'IMAGE' ? (
+                    <ImageIcon size={18} />
+                  ) : mediaType === 'VIDEO' ? (
+                    <Film size={18} />
+                  ) : mediaType === 'AUDIO' ? (
+                    <Music size={18} />
+                  ) : (
+                    <FileText size={18} />
+                  )}
+                </div>
+              )}
+              <div className="attachment-meta-info">
+                <span
+                  className="attachment-filename"
+                  title={selectedFile.name}
+                  data-testid="attachment-preview-filename"
+                >
+                  {selectedFile.name}
+                </span>
+                <span className="attachment-filesize">
+                  {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB &bull; {mediaType}
+                  {mediaType === 'AUDIO' && ' (Captions unsupported)'}
+                </span>
+              </div>
+            </div>
             <button
               type="button"
-              className={`btn-ghost ${isTemplateMode ? 'active' : ''}`}
-              style={{
-                fontSize: '0.78rem',
-                padding: '0.2rem 0.5rem',
-                fontWeight: isTemplateMode ? 600 : 400,
-                color: isTemplateMode ? 'var(--accent-wa)' : undefined,
-              }}
-              onClick={() => {
-                setIsTemplateMode(true);
-                setSendError(null);
+              className="attachment-remove-btn"
+              data-testid="remove-attachment-btn"
+              onClick={handleRemoveFile}
+              disabled={isSending}
+              title="Remove attachment"
+              aria-label="Remove attachment"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        )}
+
+        <div className="composer-input-row" data-testid="freeform-composer-row">
+          {/* Slash suggestions popover */}
+          {slashState !== null && (
+            <div
+              className="slash-suggestions-popover"
+              data-testid="slash-suggestions-popover"
+              role="listbox"
+              aria-label="Canned responses suggestions"
+            >
+              <div className="slash-suggestions-header">
+                <span>CANNED RESPONSES</span>
+                <span style={{ fontSize: '0.65rem' }}>↑↓ navigate &bull; Enter select &bull; Esc dismiss</span>
+              </div>
+              {isLoadingCanned && (
+                <div style={{ padding: '0.75rem', textAlign: 'center', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                  <Loader2 size={14} className="animate-spin" style={{ display: 'inline', marginRight: 6 }} />
+                  Loading canned responses...
+                </div>
+              )}
+              {cannedError && !isLoadingCanned && (
+                <div style={{ padding: '0.75rem', fontSize: '0.78rem', color: '#ef4444' }} data-testid="slash-error-state">
+                  {cannedError}
+                </div>
+              )}
+              {!isLoadingCanned && !cannedError && matchingCanned.length === 0 && (
+                <div
+                  style={{ padding: '0.75rem', fontSize: '0.78rem', color: 'var(--text-muted)', textAlign: 'center' }}
+                  data-testid="slash-no-results"
+                >
+                  No matching canned responses for "/{slashState.query}"
+                </div>
+              )}
+              {!isLoadingCanned && !cannedError && matchingCanned.length > 0 && (
+                <div className="slash-suggestions-list" data-testid="slash-suggestions-list">
+                  {matchingCanned.map((item, index) => {
+                    const isSelected = index === selectedSlashIndex;
+                    const shortcutClean = (item.shortcut || '').replace(/^\//, '');
+                    const shortcutDisplay = `/${shortcutClean}`;
+                    const nameDisplay = item.name || item.title || 'Untitled';
+                    return (
+                      <div
+                        key={item._id || item.shortcut + index}
+                        role="option"
+                        aria-selected={isSelected}
+                        className={`slash-suggestion-item ${isSelected ? 'selected' : ''}`}
+                        data-testid={`slash-suggestion-item-${shortcutClean}`}
+                        onClick={() => applySlashSuggestion(item)}
+                        onMouseEnter={() => setSelectedSlashIndex(index)}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
+                          <span className="slash-shortcut-pill">{shortcutDisplay}</span>
+                          <span className="slash-name-text" title={nameDisplay}>{nameDisplay}</span>
+                        </div>
+                        <span className="slash-content-preview" title={item.content}>{item.content}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          <textarea
+            ref={textareaRef}
+            className="composer-textarea"
+            data-testid="composer-textarea"
+            placeholder={
+              contactOptedOut
+                ? 'Messaging disabled (Contact opted out)'
+                : !isWindowActive
+                ? '24h Service Window Expired — Send a template to continue the conversation'
+                : selectedFile
+                ? mediaType === 'AUDIO'
+                  ? 'Audio attachments do not support captions'
+                  : 'Add a caption for this media... (Press Enter to send)'
+                : 'Type a message'
+            }
+            value={text}
+            onChange={handleTextChange}
+            onKeyUp={handleCursorCheck}
+            onClick={(e) => {
+              if (!isWindowActive && !contactOptedOut) {
+                setIsTemplateModalOpen(true);
                 if (templates.length === 0) {
                   fetchEligibleTemplates();
                 }
-              }}
-              disabled={disabled}
-              data-testid="toggle-template-mode-btn"
-            >
-              <FileText size={14} />
-              <span>Use Template</span>
-            </button>
-          </div>
+              } else {
+                handleCursorCheck(e);
+              }
+            }}
+            onKeyDown={handleKeyDown}
+            disabled={
+              disabled ||
+              isSending ||
+              contactOptedOut ||
+              !isWindowActive ||
+              (Boolean(selectedFile) && mediaType === 'AUDIO')
+            }
+            rows={2}
+          />
 
-          {!effectiveTemplateMode && (
-            <button
-              type="button"
-              className="btn-ghost"
-              style={{ fontSize: '0.78rem', padding: '0.2rem 0.5rem' }}
-              onClick={() => setIsCannedModalOpen(true)}
-              disabled={disabled || contactOptedOut}
-            >
-              <Bookmark size={14} />
-              <span>Canned Responses</span>
-            </button>
-          )}
-        </div>
-      )}
+          {/* Hidden file input */}
+          <input
+            type="file"
+            ref={fileInputRef}
+            style={{ display: 'none' }}
+            onChange={handleFileSelect}
+            accept="image/jpeg,image/png,image/webp,video/mp4,video/3gpp,audio/aac,audio/mp4,audio/mpeg,audio/amr,audio/ogg,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt"
+            data-testid="composer-file-input"
+          />
 
-      {/* 5. Main Composer Content */}
-      {effectiveTemplateMode ? (
-        /* TEMPLATE COMPOSER FLOW */
-        <div className="template-flow-container" data-testid="template-composer-flow">
-          {isLoadingTemplates && templates.length === 0 ? (
-            <div style={{ padding: '1rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-              <Loader2 size={16} className="animate-spin" style={{ display: 'inline', marginRight: 6 }} />
-              Loading approved WhatsApp templates...
-            </div>
-          ) : templates.length === 0 ? (
-            <div className="template-empty-state" data-testid="empty-templates-state">
-              <FileText size={28} />
-              <div>
-                <strong>No Approved WhatsApp Templates Available</strong>
-                <p style={{ marginTop: '0.25rem', fontSize: '0.78rem' }}>
-                  There are no approved WhatsApp templates registered for this account. Outside the 24-hour service window, WhatsApp requires pre-approved templates. Please create and submit a template in Template Management.
-                </p>
-              </div>
-            </div>
-          ) : (
-            <>
-              {/* Template Selector */}
-              <div>
-                <label
-                  htmlFor="template-select"
-                  className="template-select-header"
-                  style={{ marginBottom: '0.35rem', display: 'flex', justifyContent: 'space-between' }}
-                >
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                    <FileText size={14} /> Select Approved Template
-                  </span>
-                  {selectedTemplate && (
-                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                      Category: {selectedTemplate.category} | Lang: {selectedTemplate.language}
-                    </span>
-                  )}
-                </label>
-                <select
-                  id="template-select"
-                  data-testid="template-select"
-                  className="template-select"
-                  value={selectedTemplateId}
-                  onChange={(e) => {
-                    setSelectedTemplateId(e.target.value);
-                    setSendError(null);
-                  }}
-                  disabled={disabled || isSending || contactOptedOut}
-                >
-                  {templates.map((tpl) => (
-                    <option key={tpl._id} value={tpl._id}>
-                      {tpl.name} ({tpl.language}) — {tpl.category}
-                      {tpl.variableCount ? ` [${tpl.variableCount} vars]` : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Dynamic Parameter Inputs */}
-              {variableCount > 0 && (
-                <div className="template-params-section" data-testid="template-params-section">
-                  <div style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-main)' }}>
-                    Required Parameters ({variableCount}):
-                  </div>
-                  {Array.from({ length: variableCount }).map((_, idx) => (
-                    <div key={idx} className="template-param-row">
-                      <label className="template-param-label" htmlFor={`template-param-${idx + 1}`}>
-                        Parameter {`{{${idx + 1}}}`} *
-                      </label>
-                      <input
-                        id={`template-param-${idx + 1}`}
-                        data-testid={`template-param-input-${idx + 1}`}
-                        type="text"
-                        className="template-param-input"
-                        placeholder={`Value for {{${idx + 1}}}`}
-                        value={parameters[idx] || ''}
-                        onChange={(e) => handleParamChange(idx, e.target.value)}
-                        disabled={disabled || isSending || contactOptedOut}
-                        maxLength={1024}
-                      />
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Live Rendered Message Preview */}
-              {preview && (
-                <div className="template-preview-card" data-testid="template-preview-card">
-                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 600, marginBottom: '0.2rem' }}>
-                    TEMPLATE PREVIEW (WHATSAPP RENDER)
-                  </div>
-                  {preview.header && <div className="template-preview-header">{preview.header}</div>}
-                  <div className="template-preview-body">{preview.body}</div>
-                  {preview.footer && <div className="template-preview-footer">{preview.footer}</div>}
-                  {preview.buttons.length > 0 && (
-                    <div className="template-preview-buttons">
-                      {preview.buttons.map((btn, bIdx) => (
-                        <div key={bIdx} className="template-preview-btn-tag">
-                          {btn.text}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Template Action Row */}
-              <div className="template-action-row">
-                <button
-                  type="button"
-                  data-testid="send-template-btn"
-                  className="btn-primary"
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '0.5rem',
-                    padding: '0.5rem 1rem',
-                    fontSize: '0.85rem',
-                  }}
-                  onClick={handleTemplateSend}
-                  disabled={
-                    !selectedTemplate ||
-                    isSending ||
-                    disabled ||
-                    contactOptedOut ||
-                    (variableCount > 0 &&
-                      (parameters.length < variableCount ||
-                        parameters.some((p) => !p || !p.trim())))
-                  }
-                >
-                  {isSending ? (
-                    <>
-                      <Loader2 size={16} className="animate-spin" />
-                      <span>Sending Template...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Send size={16} />
-                      <span>Send Template</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-      ) : (
-        /* FREE-FORM TEXT & MEDIA COMPOSER */
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-          {replyingToMessage && (
-            <div className="composer-reply-preview" data-testid="composer-reply-preview">
-              <div className="reply-preview-border" />
-              <div className="reply-preview-body">
-                <div className="reply-preview-header">
-                  <span className="reply-preview-sender">
-                    Replying to {replyingToMessage.direction === 'OUTBOUND' ? 'You' : (conversation?.contactId?.name || 'Customer')}
-                  </span>
-                  {onCancelReply && (
-                    <button
-                      type="button"
-                      className="reply-preview-close-btn"
-                      data-testid="composer-cancel-reply-btn"
-                      aria-label="Cancel reply"
-                      title="Cancel reply"
-                      onClick={onCancelReply}
-                    >
-                      <X size={14} />
-                    </button>
-                  )}
-                </div>
-                <div className="reply-preview-text">
-                  {replyingToMessage.body ||
-                    replyingToMessage.caption ||
-                    (replyingToMessage.type ? `[${replyingToMessage.type}]` : 'Message')}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {selectedFile && (
-            <div className="composer-attachment-preview" data-testid="composer-attachment-preview">
-              <div className="attachment-preview-left">
-                {filePreviewUrl ? (
-                  <img
-                    src={filePreviewUrl}
-                    alt="Preview"
-                    className="attachment-thumbnail"
-                    data-testid="attachment-thumbnail-preview"
-                  />
-                ) : (
-                  <div className="attachment-icon-pill" data-testid="attachment-icon-pill">
-                    {mediaType === 'IMAGE' ? (
-                      <ImageIcon size={18} />
-                    ) : mediaType === 'VIDEO' ? (
-                      <Film size={18} />
-                    ) : mediaType === 'AUDIO' ? (
-                      <Music size={18} />
-                    ) : (
-                      <FileText size={18} />
-                    )}
-                  </div>
-                )}
-                <div className="attachment-meta-info">
-                  <span
-                    className="attachment-filename"
-                    title={selectedFile.name}
-                    data-testid="attachment-preview-filename"
-                  >
-                    {selectedFile.name}
-                  </span>
-                  <span className="attachment-filesize">
-                    {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB &bull; {mediaType}
-                    {mediaType === 'AUDIO' && ' (Captions unsupported)'}
-                  </span>
-                </div>
-              </div>
+          {/* Bottom Row: Paperclip on left, action icons & Send on right */}
+          <div className="composer-bottom-row">
+            <div className="composer-bottom-left">
               <button
                 type="button"
-                className="attachment-remove-btn"
-                data-testid="remove-attachment-btn"
-                onClick={handleRemoveFile}
-                disabled={isSending}
-                title="Remove attachment"
-                aria-label="Remove attachment"
+                className="composer-icon-btn attach-btn"
+                data-testid="composer-attach-btn"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={disabled || isSending || contactOptedOut || !isWindowActive}
+                title={
+                  !isWindowActive
+                    ? 'Attachments unavailable outside 24h window (Template required)'
+                    : 'Attach media (Image, Video, Audio, Document)'
+                }
+                aria-label="Attach file"
               >
-                <X size={16} />
+                <Paperclip size={18} />
               </button>
             </div>
-          )}
 
-          <div className="composer-input-row" data-testid="freeform-composer-row">
-            {/* Slash suggestions popover */}
-            {slashState !== null && (
-              <div
-                className="slash-suggestions-popover"
-                data-testid="slash-suggestions-popover"
-                role="listbox"
-                aria-label="Canned responses suggestions"
-              >
-                <div className="slash-suggestions-header">
-                  <span>CANNED RESPONSES</span>
-                  <span style={{ fontSize: '0.65rem' }}>↑↓ navigate &bull; Enter select &bull; Esc dismiss</span>
-                </div>
-                {isLoadingCanned && (
-                  <div style={{ padding: '0.75rem', textAlign: 'center', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                    <Loader2 size={14} className="animate-spin" style={{ display: 'inline', marginRight: 6 }} />
-                    Loading canned responses...
-                  </div>
-                )}
-                {cannedError && !isLoadingCanned && (
-                  <div style={{ padding: '0.75rem', fontSize: '0.78rem', color: '#ef4444' }} data-testid="slash-error-state">
-                    {cannedError}
-                  </div>
-                )}
-                {!isLoadingCanned && !cannedError && matchingCanned.length === 0 && (
-                  <div
-                    style={{ padding: '0.75rem', fontSize: '0.78rem', color: 'var(--text-muted)', textAlign: 'center' }}
-                    data-testid="slash-no-results"
-                  >
-                    No matching canned responses for "/{slashState.query}"
-                  </div>
-                )}
-                {!isLoadingCanned && !cannedError && matchingCanned.length > 0 && (
-                  <div className="slash-suggestions-list" data-testid="slash-suggestions-list">
-                    {matchingCanned.map((item, index) => {
-                      const isSelected = index === selectedSlashIndex;
-                      const shortcutClean = (item.shortcut || '').replace(/^\//, '');
-                      const shortcutDisplay = `/${shortcutClean}`;
-                      const nameDisplay = item.name || item.title || 'Untitled';
-                      return (
-                        <div
-                          key={item._id || item.shortcut + index}
-                          role="option"
-                          aria-selected={isSelected}
-                          className={`slash-suggestion-item ${isSelected ? 'selected' : ''}`}
-                          data-testid={`slash-suggestion-item-${shortcutClean}`}
-                          onClick={() => applySlashSuggestion(item)}
-                          onMouseEnter={() => setSelectedSlashIndex(index)}
-                        >
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
-                            <span className="slash-shortcut-pill">{shortcutDisplay}</span>
-                            <span className="slash-name-text" title={nameDisplay}>{nameDisplay}</span>
-                          </div>
-                          <span className="slash-content-preview" title={item.content}>{item.content}</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+            <div className="composer-bottom-right">
+              <div className="composer-action-shortcuts">
+                <button
+                  type="button"
+                  className="composer-icon-btn"
+                  title="Translate Message"
+                  aria-label="Translate"
+                  onClick={() => alert('Message translation: Auto-detect language enabled')}
+                >
+                  <Languages size={15} />
+                </button>
+
+                <button
+                  type="button"
+                  className="composer-icon-btn"
+                  data-testid="toggle-template-mode-btn"
+                  title="Use Template"
+                  aria-label="Use Template"
+                  onClick={() => {
+                    setIsTemplateModalOpen(true);
+                    if (templates.length === 0) {
+                      fetchEligibleTemplates();
+                    }
+                  }}
+                  disabled={disabled}
+                >
+                  <FileText size={15} />
+                </button>
+
+                <button
+                  type="button"
+                  className="composer-icon-btn"
+                  title="Schedule Follow-up"
+                  aria-label="Schedule"
+                  onClick={() => alert('Schedule follow-up reminder')}
+                  disabled={disabled || isSending}
+                >
+                  <Calendar size={15} />
+                </button>
+
+                <button
+                  type="button"
+                  className="composer-icon-btn"
+                  title="Quick Canned Responses & Notes (/)"
+                  aria-label="Canned"
+                  onClick={() => setIsCannedModalOpen(true)}
+                  disabled={disabled || contactOptedOut}
+                >
+                  <Bookmark size={15} />
+                </button>
               </div>
-            )}
 
-            {/* Hidden file input */}
-            <input
-              type="file"
-              ref={fileInputRef}
-              style={{ display: 'none' }}
-              onChange={handleFileSelect}
-              accept="image/jpeg,image/png,image/webp,video/mp4,video/3gpp,audio/aac,audio/mp4,audio/mpeg,audio/amr,audio/ogg,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt"
-              data-testid="composer-file-input"
-            />
-
-            {/* Paperclip attachment button */}
-            <button
-              type="button"
-              className="composer-attach-btn"
-              data-testid="composer-attach-btn"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={disabled || isSending || contactOptedOut || !isWindowActive}
-              title={
-                !isWindowActive
-                  ? 'Attachments unavailable outside 24h window (Template required)'
-                  : 'Attach media (Image, Video, Audio, Document)'
-              }
-              aria-label="Attach file"
-            >
-              <Paperclip size={18} />
-            </button>
-
-            <textarea
-              ref={textareaRef}
-              className="composer-textarea"
-              data-testid="composer-textarea"
-              placeholder={
-                contactOptedOut
-                  ? 'Messaging disabled (Contact opted out)'
-                  : selectedFile
-                  ? mediaType === 'AUDIO'
-                    ? 'Audio attachments do not support captions'
-                    : 'Add a caption for this media... (Press Enter to send)'
-                  : 'Type a message... (Press Enter to send, Shift+Enter for newline)'
-              }
-              value={text}
-              onChange={handleTextChange}
-              onKeyUp={handleCursorCheck}
-              onClick={handleCursorCheck}
-              onKeyDown={handleKeyDown}
-              disabled={
-                disabled ||
-                isSending ||
-                contactOptedOut ||
-                (Boolean(selectedFile) && mediaType === 'AUDIO')
-              }
-              rows={2}
-            />
-
-            <button
-              type="button"
-              className="btn-primary composer-send-btn"
-              data-testid="composer-send-btn"
-              onClick={handleFreeFormSend}
-              disabled={(!text.trim() && !selectedFile) || isSending || disabled || contactOptedOut}
-              title="Send message (Enter)"
-              aria-label="Send message"
-            >
-              {isSending ? (
-                <Loader2 size={18} className="animate-spin" />
-              ) : (
-                <Send size={18} />
-              )}
-            </button>
+              <button
+                type="button"
+                className="composer-circle-send-btn"
+                data-testid="composer-send-btn"
+                onClick={isWindowActive ? handleFreeFormSend : () => setIsTemplateModalOpen(true)}
+                disabled={
+                  (!text.trim() && !selectedFile && isWindowActive) ||
+                  isSending ||
+                  disabled ||
+                  contactOptedOut
+                }
+                title={
+                  !isWindowActive
+                    ? 'Window expired: Use Template'
+                    : text.trim() || selectedFile
+                    ? 'Send message (Enter)'
+                    : 'Voice Note'
+                }
+                aria-label={text.trim() || selectedFile ? 'Send message' : 'Send message / Voice note'}
+              >
+                {isSending ? (
+                  <Loader2 size={16} className="animate-spin" />
+                ) : !isWindowActive ? (
+                  <Send size={16} />
+                ) : text.trim() || selectedFile ? (
+                  <Send size={16} />
+                ) : (
+                  <Mic size={17} />
+                )}
+              </button>
+            </div>
           </div>
         </div>
-      )}
+      </div>
+    </div>
 
       <CannedResponsesModal
         isOpen={isCannedModalOpen}
@@ -1077,6 +1036,29 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
           fetchCannedResponses();
         }}
         onSelect={handleSelectCanned}
+      />
+
+      <SendTemplateModal
+        isOpen={isTemplateModalOpen}
+        onClose={() => setIsTemplateModalOpen(false)}
+        conversation={conversation}
+        templates={templates}
+        isLoadingTemplates={isLoadingTemplates}
+        onSendTemplate={async (payload) => {
+          setIsSending(true);
+          setSendError(null);
+          try {
+            await onSendMessage(payload);
+            setIsTemplateModalOpen(false);
+          } catch (err: any) {
+            setSendError(err.message || 'Failed to send template message');
+            throw err;
+          } finally {
+            setIsSending(false);
+          }
+        }}
+        isSending={isSending}
+        error={sendError}
       />
     </div>
   );

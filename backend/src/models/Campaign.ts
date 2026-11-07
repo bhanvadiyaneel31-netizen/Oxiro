@@ -99,6 +99,7 @@ export interface ICampaign extends Document {
   templateName: string;
   language: string;
   templateParameters?: string[];
+  templateHeaderImage?: string;
   whatsappNumberId: Types.ObjectId;
   audience: ICampaignAudience;
   schedule?: ICampaignSchedule;
@@ -280,6 +281,11 @@ const CampaignSchema = new Schema<ICampaign>(
     templateParameters: {
       type: [String],
       default: [],
+    },
+    templateHeaderImage: {
+      type: String,
+      trim: true,
+      default: undefined,
     },
     whatsappNumberId: {
       type: Schema.Types.ObjectId,

@@ -23,3 +23,16 @@
 ## 5. Operational Safety & Discipline
 - **Preserve Uncommitted & Existing Work**: Preserve existing working behavior and uncommitted changes across turns. Never reset, overwrite, or revert unrelated changes.
 - **Restricted Production Operations**: Never run production migrations, mutate production data, send real WhatsApp messages, commit, push, deploy, or modify credentials without explicit authorization.
+
+## 6. Autonomous Agent Workflow & Oxiro-Specific Boundaries
+
+- Act as a repository-aware engineering agent: inspect, plan, implement, test, debug, and report when implementation is requested and safe.
+- Treat current source code, Git state, package manifests, tests, and runtime behavior as authoritative. Verify historical documentation before relying on it.
+- Proceed independently with routine, reversible implementation decisions. Ask before destructive, irreversible, externally visible, security-sensitive, or production-affecting operations.
+- Keep Oxiro a modular monolith unless a demonstrated requirement and explicit authorization justify architectural changes.
+- Campaigns and automated replies must use the specific tenant's connected WhatsApp Business number, not a shared Oxiro sender.
+- Keep tenant, WABA, phone-number, credential, and outbound-job ownership explicit.
+- Respect Meta opt-in, opt-out, approved-template, messaging-window, quality, throughput, and account eligibility requirements.
+- Prefer mocks, fixtures, local test accounts, and dry runs for external integrations.
+- Never claim a test, build, migration, or implementation succeeded without executing and verifying it.
+- Report changed files, commands executed, actual results, security implications, and remaining risks.

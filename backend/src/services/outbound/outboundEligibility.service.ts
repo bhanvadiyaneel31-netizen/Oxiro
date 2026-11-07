@@ -28,6 +28,8 @@ export interface OutboundEligibilityContext {
   messageType: MessageType;
   template?: ITemplate | null;
   currentTime?: Date;
+  category?: 'MARKETING' | 'UTILITY' | 'AUTHENTICATION' | string;
+  whatsappNumberId?: Types.ObjectId | string;
 }
 
 export interface OutboundEligibilityResult {
@@ -37,6 +39,7 @@ export interface OutboundEligibilityResult {
   requiredType?: 'TEMPLATE';
   isWindowOpen: boolean;
   windowUntil?: Date | null;
+  serviceWindowExpiresAt?: Date | null;
   retryAfterSec?: number;
 }
 
@@ -94,17 +97,48 @@ export class OutboundEligibilityService {
     const { contact, conversation, messageType, template, currentTime } = context;
     const now = currentTime || new Date();
 
-    const windowUntil = conversation?.conversationWindowUntil || null;
+    const windowUntil =
+      conversation?.serviceWindowExpiresAt ||
+      conversation?.conversationWindowUntil ||
+      null;
     const isWindowOpen =
       windowUntil instanceof Date && windowUntil.getTime() > now.getTime();
 
     // 1. Compliance Opt-Out Check (HIGHEST PRECEDENCE)
-    // When a contact has opted out, ALL outbound messaging (including templates) is rejected.
+    // 1a. Global opt-out: When a contact has opted out, ALL outbound messaging (including templates) is rejected.
     if (contact?.optedOut) {
       return {
         allowed: false,
         rule: 'CONTACT_OPTED_OUT',
         reason: 'This contact has opted out of WhatsApp messaging.',
+        isWindowOpen,
+        windowUntil,
+      };
+    }
+
+    // 1b. Phone-number-specific opt-out: Contact opted out of messages from this specific WhatsApp number
+    const targetNumberId = context.whatsappNumberId ? String(context.whatsappNumberId) : '';
+    const optedOutNumbers = (contact as any)?.optedOutPhoneNumbers || (contact as any)?.optedOutNumbers || [];
+    if (targetNumberId && Array.isArray(optedOutNumbers) && optedOutNumbers.map(String).includes(targetNumberId)) {
+      return {
+        allowed: false,
+        rule: 'CONTACT_OPTED_OUT',
+        reason: 'This contact has opted out of messages from this specific WhatsApp number.',
+        isWindowOpen,
+        windowUntil,
+      };
+    }
+
+    // 1c. Category-specific marketing opt-out: Contact specifically opted out of marketing
+    const effectiveCategory = (template?.category || context.category || '').toUpperCase();
+    const hasMarketingOptOut =
+      (contact as any)?.marketingOptOut === true ||
+      (Array.isArray((contact as any)?.optOutCategories) && (contact as any).optOutCategories.includes('MARKETING'));
+    if (effectiveCategory === 'MARKETING' && hasMarketingOptOut) {
+      return {
+        allowed: false,
+        rule: 'CONTACT_OPTED_OUT',
+        reason: 'This contact has opted out of marketing messages.',
         isWindowOpen,
         windowUntil,
       };

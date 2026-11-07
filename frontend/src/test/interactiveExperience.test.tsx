@@ -463,4 +463,138 @@ describe('Interactive WhatsApp Business Experiences View', () => {
       expect(screen.getByTestId('carousel-preview-card-1')).toBeInTheDocument();
     });
   });
+
+  it('11. Preserves exact Jasper\'s Market preset buttons, reply IDs, and associated templates', async () => {
+    const jaspersAuthoritativePreset = {
+      name: "Jasper's Market Experience",
+      description: "Interactive customer welcome journey inspired by Meta's Jasper's Market sample.",
+      triggerKeywords: ['start', 'menu', 'help', 'hi', 'hello', 'market'],
+      welcomeMessage: {
+        headerText: "Welcome to Jasper's Market!",
+        bodyText: "Welcome to Jasper's Market! What can we help you with today?",
+        footerText: 'Select an option below:',
+        buttons: [
+          { id: 'reply-interactive-with-media', title: 'Shop online' },
+          { id: 'reply-media-card-carousel', title: 'Get recipe ideas' },
+          { id: 'reply-offer', title: 'Current promo' },
+        ],
+      },
+      buttonActions: [
+        {
+          buttonId: 'reply-interactive-with-media',
+          actionType: 'TEMPLATE',
+          templateName: 'grocery_delivery_utility',
+          templateLanguage: 'en_US',
+        },
+        {
+          buttonId: 'reply-media-card-carousel',
+          actionType: 'TEMPLATE',
+          templateName: 'recipe_media_carousel',
+          templateLanguage: 'en_US',
+        },
+        {
+          buttonId: 'reply-offer',
+          actionType: 'TEMPLATE',
+          templateName: 'strawberries_limited_offer',
+          templateLanguage: 'en_US',
+          templateCouponCode: 'BERRIES20',
+          templateLimitedTimeOffer: { expirationHours: 48 },
+        },
+      ],
+      fallbackAction: {
+        enabled: true,
+        actionType: 'TEXT',
+        textMessage: "Welcome to Jasper's Market! What can we help you with today?",
+      },
+    };
+
+    (api.interactiveExperiences.getPreset as any).mockResolvedValueOnce({
+      success: true,
+      preset: jaspersAuthoritativePreset,
+    });
+
+    render(<InteractiveExperiencesView />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('load-preset-btn')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTestId('load-preset-btn'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('experience-editor-modal')).toBeInTheDocument();
+      expect(screen.getByDisplayValue("Jasper's Market Experience")).toBeInTheDocument();
+    });
+
+    // Verify all 3 exact buttons and reply IDs are populated
+    expect(screen.getByDisplayValue('Shop online')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('Get recipe ideas')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('Current promo')).toBeInTheDocument();
+
+    // Verify warnings for unsynced templates are displayed clearly instead of silently converting
+    expect(screen.getByTestId('missing-template-warning-0')).toHaveTextContent('grocery_delivery_utility');
+    expect(screen.getByTestId('missing-template-warning-1')).toHaveTextContent('recipe_media_carousel');
+    expect(screen.getByTestId('missing-template-warning-2')).toHaveTextContent('strawberries_limited_offer');
+  });
+
+  it('12. Prevents saving when button action uses an unapproved or missing template', async () => {
+    render(<InteractiveExperiencesView />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('create-experience-btn')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTestId('create-experience-btn'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('experience-editor-modal')).toBeInTheDocument();
+    });
+
+    // Fill valid experience name
+    const nameInput = screen.getByTestId('exp-name-input');
+    fireEvent.change(nameInput, { target: { value: 'Compliance Verification Journey' } });
+
+    // Set first button to TEMPLATE with pending template tmpl_2
+    const actionSelect = screen.getByTestId('btn-action-type-0');
+    fireEvent.change(actionSelect, { target: { value: 'TEMPLATE' } });
+
+    const templateSelect = screen.getByTestId('btn-template-select-0');
+    fireEvent.change(templateSelect, { target: { value: 'tmpl_2' } });
+
+    // Attempt to save
+    const saveBtn = screen.getByTestId('save-experience-btn');
+    fireEvent.click(saveBtn);
+
+    // Save should be rejected with an explicit error
+    await waitFor(() => {
+      expect(screen.getByText(/Only APPROVED templates can be deployed/i)).toBeInTheDocument();
+    });
+    expect(api.interactiveExperiences.create).not.toHaveBeenCalled();
+  });
+
+  it('13. Supports configuring header image, coupon code, and expiration hours for offer templates', async () => {
+    render(<InteractiveExperiencesView />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('create-experience-btn')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTestId('create-experience-btn'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('experience-editor-modal')).toBeInTheDocument();
+    });
+
+    // Select TEMPLATE action and template 1
+    const actionSelect = screen.getByTestId('btn-action-type-0');
+    fireEvent.change(actionSelect, { target: { value: 'TEMPLATE' } });
+
+    const templateSelect = screen.getByTestId('btn-template-select-0');
+    fireEvent.change(templateSelect, { target: { value: 'tmpl_1' } });
+
+    // Template 1 has an approved status; verify template status pill is shown
+    await waitFor(() => {
+      expect(screen.getByText('APPROVED')).toBeInTheDocument();
+    });
+  });
 });

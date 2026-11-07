@@ -4,6 +4,9 @@ import {
   createContact,
   getContact,
   updateContact,
+  deleteContact,
+  getContactTags,
+  bulkContactsOperation,
   getDuplicateContacts,
   listContactFollowUps,
   createContactFollowUp,
@@ -32,6 +35,18 @@ router.post('/', createContact);
 router.get('/duplicates', getDuplicateContacts);
 
 /**
+ * Route: GET /api/contacts/tags
+ * Aggregates all contact tags and their counts for the authenticated tenant.
+ */
+router.get('/tags', getContactTags);
+
+/**
+ * Route: POST /api/contacts/bulk
+ * Performs bulk contact operations (addTags, removeTags, updateStage, assignAgent, delete).
+ */
+router.post('/bulk', bulkContactsOperation);
+
+/**
  * Route: GET /api/contacts/:contactId
  * Returns a single contact by ID.
  */
@@ -42,6 +57,12 @@ router.get('/:contactId', getContact);
  * Updates contact properties with tenant isolation and compliance checks.
  */
 router.put('/:contactId', updateContact);
+
+/**
+ * Route: DELETE /api/contacts/:contactId
+ * Deletes a contact with tenant isolation.
+ */
+router.delete('/:contactId', deleteContact);
 
 /**
  * Route: GET /api/contacts/:contactId/orders

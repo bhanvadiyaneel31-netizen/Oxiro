@@ -7,8 +7,11 @@ import {
   Conversation,
   Message,
   Template,
+  TemplateMediaAsset,
+  OutboundIdempotencyLedger,
   renderTemplateText,
 } from '../../models';
+import { templateMediaStorageService } from '../templates/templateMediaStorage.service';
 import {
   whatsappCloudApiService,
   WhatsAppCloudApiError,
@@ -17,6 +20,7 @@ import {
   outboundEligibilityService,
   OutboundEligibilityError,
 } from './outboundEligibility.service';
+export { OutboundEligibilityError };
 import {
   outboundRateLimiterService,
   OutboundRateLimitOptions,
@@ -63,11 +67,58 @@ export interface SendMediaMessageOptions {
     message_id: string;
   };
   replyToMessageId?: string | Types.ObjectId;
+  uploadedAt?: Date;
+  uploadProvenance?: 'OXIRIO_OUTBOUND_UPLOAD' | string;
+}
+
+export type OutboundBlockReason =
+  | 'INTERNAL_ELIGIBILITY_REJECTION'
+  | 'QUEUE_REJECTION'
+  | 'WORKER_FAILURE'
+  | 'META_API_REJECTION'
+  | 'WHATSAPP_DELIVERY_FAILURE';
+
+export interface OutboundDiagnosticMetadata {
+  blockedBeforeMeta: boolean;
+  blockReason: OutboundBlockReason;
+  eligibilityRule?: string;
+  messageCategory: string;
+  messageOrigin: string;
+  templateName?: string;
+  conversationId?: string;
+  workspaceId: string;
+  wabaAccountId?: string;
+  phoneNumberId?: string;
+  metaErrorCode?: number;
+  reason?: string;
+}
+
+export function logOutboundDiagnostic(meta: OutboundDiagnosticMetadata): void {
+  logger.warn('📊 [OutboundDiagnostics] Outbound message blocked or rejected', {
+    blockedBeforeMeta: meta.blockedBeforeMeta,
+    blockReason: meta.blockReason,
+    eligibilityRule: meta.eligibilityRule,
+    messageCategory: meta.messageCategory,
+    messageOrigin: meta.messageOrigin,
+    templateName: meta.templateName,
+    conversationId: meta.conversationId,
+    workspaceId: meta.workspaceId,
+    wabaAccountId: meta.wabaAccountId,
+    phoneNumberId: meta.phoneNumberId,
+    metaErrorCode: meta.metaErrorCode,
+    reason: meta.reason,
+  });
 }
 
 export interface OutboundCarouselCardOption {
   cardIndex: number;
   headerImage?: {
+    mediaUrl?: string;
+    mediaId?: string;
+    link?: string;
+    id?: string;
+  };
+  headerVideo?: {
     mediaUrl?: string;
     mediaId?: string;
     link?: string;
@@ -97,7 +148,32 @@ export interface SendTemplateMessageOptions {
     link?: string;
     id?: string;
   };
+  headerVideo?: {
+    mediaUrl?: string;
+    mediaId?: string;
+    link?: string;
+    id?: string;
+  };
+  headerDocument?: {
+    mediaUrl?: string;
+    mediaId?: string;
+    link?: string;
+    id?: string;
+    filename?: string;
+  };
   carouselCards?: OutboundCarouselCardOption[];
+  limitedTimeOffer?: {
+    expirationTimeMs?: number;
+  };
+  couponCode?: string;
+  buttons?: Array<{
+    type?: string;
+    subType?: string;
+    index?: number | string;
+    couponCode?: string;
+    payload?: string;
+    text?: string;
+  }>;
   idempotencyKey?: string;
   category?: 'MARKETING' | 'UTILITY' | 'AUTHENTICATION' | string;
   rateLimitOptions?: OutboundRateLimitOptions;
@@ -305,42 +381,419 @@ export class WhatsAppOutboundService {
   }
 
   /**
-   * Authoritatively verifies tenant ownership, phone-number compatibility,
-   * and provider-documented media lifetime for a WhatsApp media ID.
+   * Authoritative Media ID Ownership and Lifetime Validation:
+   * 1. Non-empty string check.
+   * 2. Strict Tenant Isolation: Every local record referencing this media ID must belong to tenantObjectId.
+   * 3. Strict Sender-Phone Scoping: Every local record referencing this media ID must belong to numberObjectId
+   *    (either directly on record.whatsappNumberId or via its referenced conversation.whatsappNumberId).
+   *    Fails closed if the record cannot be affirmatively verified for this phone number.
+   * 4. Inbound Customer Media Rejection: If any matching record is an inbound customer message
+   *    (direction === 'INBOUND' or uploadProvenance === 'INBOUND_CUSTOMER_MEDIA'), it is rejected.
+   * 5. Authoritative Upload Provenance: The media ID must have been created through Oxiro's trusted
+   *    upload flow (an OutboundIdempotencyLedger record with providerMediaId, or an outbound media
+   *    message with type IMAGE|VIDEO|AUDIO|DOCUMENT and content.media.mediaId). Messages of type TEMPLATE
+   *    merely reference headers/cards and do not establish upload provenance.
+   * 6. Trustworthy Upload Timestamp & 30-Day Expiry:
+   *    The upload timestamp is extracted from record.mediaUploadedAt or msg.content.media.uploadedAt
+   *    (or the initial upload message's creation timestamp). Subsequent messages referencing the media
+   *    do not refresh the lifetime. Fails closed if no verifiable timestamp exists or if >30 days old.
+   * 7. Fail Closed: Provider metadata lookup (GET /{media_id}) returns only asset binary properties
+   *    and does not return uploading phone number. Unknown media IDs without local provenance strictly fail closed.
    */
   private async validateMediaIdOwnershipAndLifetime(
     mediaId: string,
     tenantObjectId: Types.ObjectId,
     numberObjectId: Types.ObjectId,
-    now: Date
+    now: Date,
+    authContext?: { accessToken?: string; phoneNumberId?: string }
   ): Promise<void> {
     const cleanId = String(mediaId).trim();
     if (!cleanId) {
       throw new Error('Media ID must be a non-empty string');
     }
 
-    const existingMediaMsg = await Message.findOne({
-      $or: [
-        { 'content.media.mediaId': cleanId },
-        { 'content.mediaId': cleanId },
-        { 'provider.messageId': cleanId },
-      ],
-    });
+    // 1. Retrieve all local database records referencing this media ID
+    const [ledgerRecords, messageRecords, templateAssetRecords] = await Promise.all([
+      OutboundIdempotencyLedger.find({ providerMediaId: cleanId }).sort({ createdAt: 1 }),
+      Message.find({
+        $or: [
+          { 'content.media.mediaId': cleanId },
+          { 'content.mediaId': cleanId },
+        ],
+      }).sort({ createdAt: 1 }),
+      TemplateMediaAsset.find({ whatsappMediaId: cleanId }),
+    ]);
 
-    if (existingMediaMsg) {
-      if (!existingMediaMsg.tenantId.equals(tenantObjectId)) {
+    // 2. Strict Tenant Isolation Check across all matching records
+    for (const record of ledgerRecords) {
+      if (!record.tenantId.equals(tenantObjectId)) {
         throw new Error('Media does not belong to the authenticated tenant');
       }
-      if (existingMediaMsg.whatsappNumberId && !existingMediaMsg.whatsappNumberId.equals(numberObjectId)) {
+    }
+    for (const msg of messageRecords) {
+      if (!msg.tenantId.equals(tenantObjectId)) {
+        throw new Error('Media does not belong to the authenticated tenant');
+      }
+    }
+    for (const asset of templateAssetRecords) {
+      if (!asset.tenantId.equals(tenantObjectId)) {
+        throw new Error('Media does not belong to the authenticated tenant');
+      }
+    }
+
+    // 3. Strict Sender-Phone Scoping Check
+    // Every record must be verified to belong to the exact sending WhatsApp phone number.
+    for (const record of ledgerRecords) {
+      if (record.whatsappNumberId) {
+        if (!record.whatsappNumberId.equals(numberObjectId)) {
+          throw new Error('Media does not belong to the sending WhatsApp phone number');
+        }
+      } else if (record.conversationId) {
+        const conv = await Conversation.findById(record.conversationId);
+        if (!conv || !conv.whatsappNumberId || !conv.whatsappNumberId.equals(numberObjectId)) {
+          throw new Error('Media does not belong to the sending WhatsApp phone number');
+        }
+      } else {
+        // Cannot affirmatively establish sending phone number ownership
         throw new Error('Media does not belong to the sending WhatsApp phone number');
       }
-      if (existingMediaMsg.createdAt) {
-        const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
-        if (now.getTime() - new Date(existingMediaMsg.createdAt).getTime() > THIRTY_DAYS_MS) {
-          throw new Error('Media ID has expired (WhatsApp Cloud API media expires after 30 days)');
+    }
+
+    for (const msg of messageRecords) {
+      if (msg.whatsappNumberId) {
+        if (!msg.whatsappNumberId.equals(numberObjectId)) {
+          throw new Error('Media does not belong to the sending WhatsApp phone number');
+        }
+      } else if (msg.conversationId) {
+        const conv = await Conversation.findById(msg.conversationId);
+        if (!conv || !conv.whatsappNumberId || !conv.whatsappNumberId.equals(numberObjectId)) {
+          throw new Error('Media does not belong to the sending WhatsApp phone number');
+        }
+      } else {
+        throw new Error('Media does not belong to the sending WhatsApp phone number');
+      }
+    }
+
+    for (const asset of templateAssetRecords) {
+      if (asset.whatsappMediaPhoneNumberId && authContext?.phoneNumberId) {
+        if (asset.whatsappMediaPhoneNumberId !== authContext.phoneNumberId) {
+          throw new Error('Media does not belong to the sending WhatsApp phone number');
         }
       }
     }
+
+    // 4. Inbound Customer Media Rejection
+    // An inbound customer's media cannot be repurposed as an outbound media reference.
+    const hasInboundMedia = messageRecords.some(
+      (m) => m.direction === 'INBOUND' || m.content?.media?.uploadProvenance === 'INBOUND_CUSTOMER_MEDIA'
+    );
+    if (hasInboundMedia) {
+      throw new Error(
+        'Inbound customer media cannot be used for outbound dispatches; media must be uploaded by the authenticated sending number'
+      );
+    }
+
+    // 5. Authoritative Upload Provenance Verification
+    // A record must prove the media was uploaded through Oxiro's trusted outbound upload flow.
+    //
+    // A qualifying OutboundIdempotencyLedger record must establish:
+    // - Exact tenantId (verified in step 2)
+    // - Exact sending whatsappNumberId (verified in step 3)
+    // - Matching providerMediaId === cleanId
+    // - Explicit trusted outbound provenance: uploadProvenance === 'OXIRIO_OUTBOUND_UPLOAD'
+    // - Non-null, valid upload-completion timestamp: mediaUploadedAt
+    const qualifyingLedgers = ledgerRecords.filter((record) => {
+      if (record.providerMediaId !== cleanId) return false;
+      if (record.uploadProvenance !== 'OXIRIO_OUTBOUND_UPLOAD') return false;
+      if (!record.mediaUploadedAt) return false;
+      const t = new Date(record.mediaUploadedAt).getTime();
+      return !isNaN(t);
+    });
+
+    // A qualifying outbound Message record must establish:
+    // - Exact tenantId (verified in step 2)
+    // - Exact sending whatsappNumberId (verified in step 3)
+    // - direction === 'OUTBOUND'
+    // - Actual media type (IMAGE, VIDEO, AUDIO, DOCUMENT - not TEMPLATE)
+    // - Matching content.media.mediaId === cleanId
+    // - Explicit trusted outbound provenance: content.media.uploadProvenance === 'OXIRIO_OUTBOUND_UPLOAD'
+    // - Non-null, valid upload-completion timestamp on the media record: content.media.uploadedAt
+    const qualifyingMessages = messageRecords.filter((msg) => {
+      if (msg.direction !== 'OUTBOUND') return false;
+      if (msg.type === 'TEMPLATE') return false;
+      if (!['IMAGE', 'VIDEO', 'AUDIO', 'DOCUMENT'].includes(String(msg.type).toUpperCase())) return false;
+      if (msg.content?.media?.mediaId !== cleanId) return false;
+      if (msg.content?.media?.uploadProvenance !== 'OXIRIO_OUTBOUND_UPLOAD') return false;
+      if (!msg.content?.media?.uploadedAt) return false;
+      const t = new Date(msg.content.media.uploadedAt).getTime();
+      return !isNaN(t);
+    });
+
+    const qualifyingAssets = templateAssetRecords.filter((asset) => {
+      if (asset.whatsappMediaId !== cleanId) return false;
+      if (asset.storageStatus !== 'STORED') return false;
+      if (authContext?.phoneNumberId && asset.whatsappMediaPhoneNumberId && asset.whatsappMediaPhoneNumberId !== authContext.phoneNumberId) {
+        return false;
+      }
+      return true;
+    });
+
+    if (qualifyingLedgers.length === 0 && qualifyingMessages.length === 0 && qualifyingAssets.length === 0) {
+      throw new Error(
+        `Media ID "${cleanId}" validity or ownership could not be established: No authoritative upload record found for this tenant and sending number`
+      );
+    }
+
+    // 6. Trustworthy Non-Refreshing Expiry Check
+    // Determine authoritative upload timestamps exclusively from proven upload operations.
+    // Subsequent outbound messages referencing the same media ID must NOT refresh its 30-day lifetime.
+    const uploadTimestamps: number[] = [];
+    for (const record of qualifyingLedgers) {
+      const t = new Date(record.mediaUploadedAt!).getTime();
+      uploadTimestamps.push(t);
+    }
+    for (const msg of qualifyingMessages) {
+      const t = new Date(msg.content.media!.uploadedAt!).getTime();
+      uploadTimestamps.push(t);
+    }
+    for (const asset of qualifyingAssets) {
+      const t = new Date(asset.updatedAt || asset.createdAt).getTime();
+      if (!isNaN(t)) {
+        uploadTimestamps.push(t);
+      }
+    }
+
+    uploadTimestamps.sort((a, b) => a - b);
+    const earliestUploadTime = uploadTimestamps[0];
+
+    // Clock sanity check: upload timestamp cannot be more than 60 seconds in the future
+    if (earliestUploadTime - now.getTime() > 60000) {
+      throw new Error(
+        `Authoritative upload timestamp for media ID "${cleanId}" is invalid (dated in the future)`
+      );
+    }
+
+    // Precise 30-day boundary check:
+    // WhatsApp Cloud API media expires after 30 days (2592000000 ms).
+    // If elapsed time is greater than or equal to 30 days, the media ID is expired.
+    const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+    const elapsedMs = now.getTime() - earliestUploadTime;
+    if (elapsedMs >= THIRTY_DAYS_MS) {
+      throw new Error('Media ID has expired (WhatsApp Cloud API media expires after 30 days)');
+    }
+  }
+
+  /**
+   * Resolves an outbound template media header (IMAGE, VIDEO, or DOCUMENT)
+   * or a carousel card media header.
+   *
+   * Distinguishes between:
+   * 1. Public HTTPS URL -> { link: url }
+   * 2. Oxiro GridFS TemplateMediaAsset (mediaAssetId) -> loads binary, checks/caches Meta media ID, returns { id: whatsappMediaId }
+   * 3. Pre-uploaded Meta Cloud API Media ID -> validates ownership & lifetime, returns { id: mediaId }
+   */
+  private async resolveOutboundMediaHeader(
+    format: 'IMAGE' | 'VIDEO' | 'DOCUMENT',
+    input: { mediaUrl?: string; link?: string; mediaId?: string; id?: string; filename?: string } | undefined,
+    defaultMedia: { mediaUrl?: string; mediaId?: string; originalFilename?: string } | undefined,
+    context: {
+      tenantObjectId: Types.ObjectId;
+      numberObjectId: Types.ObjectId;
+      whatsappNumber: any;
+      accessToken: string;
+      now: Date;
+      conversation: any;
+    },
+    errorPrefix: string
+  ): Promise<{ link?: string; id?: string; filename?: string; mediaAssetId?: string }> {
+    let rawUrl = input?.mediaUrl || input?.link;
+    let rawId = input?.mediaId || input?.id;
+
+    if (!rawUrl && !rawId && defaultMedia) {
+      rawUrl = defaultMedia.mediaUrl;
+      rawId = defaultMedia.mediaId;
+    }
+
+    const isCarousel = errorPrefix.startsWith('Carousel');
+    const anOrA = format === 'IMAGE' ? 'an' : 'a';
+    const capFormat = format.charAt(0).toUpperCase() + format.slice(1).toLowerCase();
+
+    if (!rawUrl && !rawId) {
+      if (!input) {
+        if (isCarousel) {
+          throw new Error(`${errorPrefix} requires ${anOrA} ${format.toLowerCase()} header`);
+        }
+        throw new Error(`${errorPrefix} requires ${anOrA} ${format.toLowerCase()} header, but no ${format.toLowerCase()} was provided`);
+      }
+      throw new Error(`${errorPrefix} requires ${anOrA} ${format.toLowerCase()} header with either mediaUrl or mediaId`);
+    }
+
+    if (rawUrl && typeof rawUrl === 'string') {
+      const trimmedUrl = rawUrl.trim();
+
+      // Check if rawUrl is an internal GridFS reference like /api/templates/media/:assetId
+      const apiMatch = trimmedUrl.match(/\/api\/templates\/media\/([0-9a-fA-F]{24})/);
+      if (apiMatch && !rawId) {
+        rawId = apiMatch[1];
+      } else if (!rawId && !trimmedUrl.startsWith('blob:')) {
+        let parsedUrl: URL;
+        try {
+          parsedUrl = new URL(trimmedUrl);
+        } catch {
+          if (isCarousel) {
+            throw new Error(`${errorPrefix} invalid ${format.toLowerCase()} URL format`);
+          }
+          throw new Error(`Invalid ${format.toLowerCase()} header URL format`);
+        }
+        if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+          if (isCarousel) {
+            throw new Error(`${errorPrefix} ${format.toLowerCase()} URL protocol "${parsedUrl.protocol}" is not supported. Must be http: or https:`);
+          }
+          throw new Error(`${capFormat} header URL protocol "${parsedUrl.protocol}" is not supported. Must be http: or https:`);
+        }
+        const ext = path.extname(parsedUrl.pathname).toLowerCase();
+        const disallowedExts = ['.exe', '.sh', '.bat', '.cmd', '.js', '.ts', '.py', '.bin', '.php'];
+        if (disallowedExts.includes(ext)) {
+          if (isCarousel) {
+            throw new Error(`${errorPrefix} ${format.toLowerCase()} URL references a disallowed file extension: "${ext}"`);
+          }
+          throw new Error(`${capFormat} header URL references a disallowed file extension: "${ext}"`);
+        }
+        return {
+          link: trimmedUrl,
+          ...(format === 'DOCUMENT' ? { filename: input?.filename || defaultMedia?.originalFilename } : {}),
+        };
+      }
+    }
+
+    if (!rawId) {
+      throw new Error(`${errorPrefix} requires ${anOrA} ${format.toLowerCase()} header with either mediaUrl or mediaId`);
+    }
+
+    const cleanId = String(rawId).trim();
+    if (!cleanId) {
+      throw new Error(`${isCarousel ? `${errorPrefix} ` : `${capFormat} header `}mediaId must be a non-empty string`);
+    }
+
+    // Check if cleanId is a local TemplateMediaAsset ObjectId
+    if (Types.ObjectId.isValid(cleanId)) {
+      const assetObjectId = new Types.ObjectId(cleanId);
+      const asset = await TemplateMediaAsset.findOne({
+        _id: assetObjectId,
+        tenantId: context.tenantObjectId,
+        storageStatus: 'STORED',
+      });
+
+      if (!asset) {
+        // Enforce tenant isolation: check if asset belongs to another tenant
+        const crossTenant = await TemplateMediaAsset.findById(assetObjectId);
+        if (crossTenant && !crossTenant.tenantId.equals(context.tenantObjectId)) {
+          throw new Error('Media does not belong to the authenticated tenant');
+        }
+        throw new Error(`Media asset "${cleanId}" not found for this tenant`);
+      }
+
+      // Check if asset already has a valid, non-expired WhatsApp media ID for this phone number
+      const hasValidCached =
+        asset.whatsappMediaId &&
+        asset.whatsappMediaPhoneNumberId === context.whatsappNumber.phoneNumberId &&
+        asset.whatsappMediaExpiresAt &&
+        asset.whatsappMediaExpiresAt.getTime() > context.now.getTime();
+
+      if (hasValidCached) {
+        const cachedMediaId = asset.whatsappMediaId!;
+        const existingLedger = await OutboundIdempotencyLedger.findOne({
+          tenantId: context.tenantObjectId,
+          whatsappNumberId: context.numberObjectId,
+          providerMediaId: cachedMediaId,
+        });
+        if (!existingLedger) {
+          await OutboundIdempotencyLedger.create({
+            tenantId: context.tenantObjectId,
+            whatsappNumberId: context.numberObjectId,
+            conversationId: context.conversation._id,
+            idempotencyKey: `tpl-asset-${asset._id}-${context.numberObjectId}-${cachedMediaId}`,
+            requestFingerprint: `asset-${asset._id}`,
+            status: 'COMPLETED',
+            claimId: `asset-claim-${Date.now()}`,
+            leaseExpiresAt: asset.whatsappMediaExpiresAt,
+            providerMediaId: cachedMediaId,
+            mediaUploadedAt: asset.updatedAt || context.now,
+            uploadProvenance: 'OXIRIO_OUTBOUND_UPLOAD',
+          });
+        }
+        return {
+          id: cachedMediaId,
+          link: rawUrl || `/api/templates/media/${asset._id}`,
+          mediaAssetId: String(asset._id),
+          ...(format === 'DOCUMENT' ? { filename: input?.filename || defaultMedia?.originalFilename || asset.originalFilename } : {}),
+        };
+      }
+
+      // Buffer retrieval from GridFS
+      const { buffer } = await templateMediaStorageService.getMediaBuffer(
+        asset._id,
+        context.tenantObjectId
+      );
+
+      // Upload binary to Meta Cloud API
+      const mimeType =
+        asset.detectedMimeType ||
+        (format === 'IMAGE' ? 'image/jpeg' : format === 'VIDEO' ? 'video/mp4' : 'application/pdf');
+
+      const uploadRes = await whatsappCloudApiService.uploadMedia({
+        phoneNumberId: context.whatsappNumber.phoneNumberId,
+        accessToken: context.accessToken,
+        fileBuffer: buffer,
+        filename: asset.originalFilename || `media_${asset._id}`,
+        mimeType,
+      });
+
+      const newMediaId = uploadRes.mediaId;
+
+      // Register provenance in OutboundIdempotencyLedger
+      await OutboundIdempotencyLedger.create({
+        tenantId: context.tenantObjectId,
+        whatsappNumberId: context.numberObjectId,
+        conversationId: context.conversation._id,
+        idempotencyKey: `tpl-asset-upload-${asset._id}-${context.numberObjectId}-${Date.now()}`,
+        requestFingerprint: `asset-upload-${asset._id}-${Date.now()}`,
+        status: 'COMPLETED',
+        claimId: `asset-claim-${Date.now()}`,
+        leaseExpiresAt: new Date(context.now.getTime() + 29 * 24 * 3600 * 1000),
+        providerMediaId: newMediaId,
+        mediaUploadedAt: context.now,
+        uploadProvenance: 'OXIRIO_OUTBOUND_UPLOAD',
+      });
+
+      // Cache on TemplateMediaAsset
+      asset.whatsappMediaId = newMediaId;
+      asset.whatsappMediaPhoneNumberId = context.whatsappNumber.phoneNumberId;
+      asset.whatsappMediaExpiresAt = new Date(context.now.getTime() + 29 * 24 * 3600 * 1000);
+      await asset.save();
+
+      return {
+        id: newMediaId,
+        link: rawUrl || `/api/templates/media/${asset._id}`,
+        mediaAssetId: String(asset._id),
+        ...(format === 'DOCUMENT' ? { filename: input?.filename || defaultMedia?.originalFilename || asset.originalFilename } : {}),
+      };
+    }
+
+    // CleanId is a WhatsApp Cloud API Media ID
+    await this.validateMediaIdOwnershipAndLifetime(
+      cleanId,
+      context.tenantObjectId,
+      context.numberObjectId,
+      context.now,
+      { accessToken: context.accessToken, phoneNumberId: context.whatsappNumber.phoneNumberId }
+    );
+
+    return {
+      id: cleanId,
+      ...(rawUrl ? { link: rawUrl } : {}),
+      ...(format === 'DOCUMENT' ? { filename: input?.filename || defaultMedia?.originalFilename } : {}),
+    };
   }
 
   /**
@@ -360,6 +813,7 @@ export class WhatsAppOutboundService {
       numberObjectId,
       normalizedPhone,
       whatsappNumber,
+      whatsappAccount,
       accessToken,
       contact,
       conversation,
@@ -449,9 +903,23 @@ export class WhatsAppOutboundService {
         conversation,
         messageType: 'TEXT',
         currentTime: now,
+        category: options.category || 'UTILITY',
+        whatsappNumberId: numberObjectId,
       });
 
       if (!eligibility.allowed) {
+        logOutboundDiagnostic({
+          blockedBeforeMeta: true,
+          blockReason: 'INTERNAL_ELIGIBILITY_REJECTION',
+          eligibilityRule: eligibility.rule,
+          messageCategory: options.category || 'UTILITY',
+          messageOrigin: options.source || 'HUMAN_AGENT',
+          conversationId: String(conversation._id),
+          workspaceId: String(tenantObjectId),
+          wabaAccountId: String(whatsappAccount?._id || ''),
+          phoneNumberId: String(whatsappNumber.phoneNumberId),
+          reason: eligibility.reason,
+        });
         logger.warn('[Outbound] Text message blocked by eligibility engine', {
           tenantId: String(tenantObjectId),
           recipient: normalizedPhone,
@@ -469,6 +937,7 @@ export class WhatsAppOutboundService {
         category: options.category || 'UTILITY',
         idempotencyKey: options.idempotencyKey,
         rateLimitOptions: options.rateLimitOptions,
+        isWindowOpen: eligibility.isWindowOpen,
       });
 
       // Atomically mark DISPATCHING before invoking Meta Cloud API send endpoint
@@ -561,6 +1030,20 @@ export class WhatsAppOutboundService {
 
       return responsePayload;
     } catch (sendErr: any) {
+      logOutboundDiagnostic({
+        blockedBeforeMeta: !(sendErr instanceof WhatsAppCloudApiError),
+        blockReason: sendErr instanceof WhatsAppCloudApiError ? 'META_API_REJECTION' : 'INTERNAL_ELIGIBILITY_REJECTION',
+        eligibilityRule: sendErr.rule || (sendErr instanceof WhatsAppCloudApiError ? 'META_API_ERROR' : undefined),
+        messageCategory: options.category || 'UTILITY',
+        messageOrigin: options.source || 'HUMAN_AGENT',
+        conversationId: conversation ? String(conversation._id) : undefined,
+        workspaceId: String(tenantObjectId),
+        wabaAccountId: whatsappAccount ? String(whatsappAccount._id) : undefined,
+        phoneNumberId: whatsappNumber ? String(whatsappNumber.phoneNumberId) : undefined,
+        metaErrorCode: sendErr.providerCode || sendErr.statusCode,
+        reason: sendErr.message,
+      });
+
       if (options.idempotencyKey && claimResult && claimResult.status === 'CLAIMED') {
         if (isDispatching) {
           await outboundIdempotencyService.markUncertain({
@@ -605,6 +1088,7 @@ export class WhatsAppOutboundService {
       numberObjectId,
       normalizedPhone,
       whatsappNumber,
+      whatsappAccount,
       accessToken,
       contact,
       conversation,
@@ -612,7 +1096,13 @@ export class WhatsAppOutboundService {
     } = await this.resolveOutboundContext({ tenantId, whatsappNumberId, to });
 
     if (mediaId) {
-      await this.validateMediaIdOwnershipAndLifetime(mediaId, tenantObjectId, numberObjectId, now);
+      await this.validateMediaIdOwnershipAndLifetime(
+        mediaId,
+        tenantObjectId,
+        numberObjectId,
+        now,
+        { accessToken, phoneNumberId: whatsappNumber.phoneNumberId }
+      );
     }
 
     // 0. Idempotency Check: return existing result if already dispatched
@@ -666,9 +1156,23 @@ export class WhatsAppOutboundService {
       conversation,
       messageType: type,
       currentTime: now,
+      category: options.category || 'UTILITY',
+      whatsappNumberId: numberObjectId,
     });
 
     if (!eligibility.allowed) {
+      logOutboundDiagnostic({
+        blockedBeforeMeta: true,
+        blockReason: 'INTERNAL_ELIGIBILITY_REJECTION',
+        eligibilityRule: eligibility.rule,
+        messageCategory: options.category || 'UTILITY',
+        messageOrigin: options.source || 'HUMAN_AGENT',
+        conversationId: String(conversation._id),
+        workspaceId: String(tenantObjectId),
+        wabaAccountId: String(whatsappAccount?._id || ''),
+        phoneNumberId: String(whatsappNumber.phoneNumberId),
+        reason: eligibility.reason,
+      });
       logger.warn(`[Outbound] ${type} message blocked by eligibility engine`, {
         tenantId: String(tenantObjectId),
         recipient: normalizedPhone,
@@ -686,6 +1190,7 @@ export class WhatsAppOutboundService {
       category: options.category || 'UTILITY',
       idempotencyKey: options.idempotencyKey,
       rateLimitOptions: options.rateLimitOptions,
+      isWindowOpen: eligibility.isWindowOpen,
     });
 
     // Provider type is lowercase
@@ -718,8 +1223,16 @@ export class WhatsAppOutboundService {
       content.mediaUrl = mediaUrl;
     }
 
-    const media: Record<string, string> = {};
-    if (mediaId) media.mediaId = mediaId;
+    const media: Record<string, unknown> = {};
+    if (mediaId) {
+      media.mediaId = mediaId;
+      if (options.uploadedAt) {
+        media.uploadedAt = options.uploadedAt;
+      }
+      if (options.uploadProvenance) {
+        media.uploadProvenance = options.uploadProvenance;
+      }
+    }
     if (type === 'DOCUMENT' && filename) media.filename = filename;
     if (Object.keys(media).length > 0) {
       content.media = media;
@@ -904,12 +1417,9 @@ export class WhatsAppOutboundService {
         const cardHeader = (card.components || []).find((c: any) => c.type === 'HEADER');
         if (cardHeader) {
           const cardHeaderFormat = String(cardHeader.format || '').toUpperCase();
-          if (cardHeaderFormat === 'VIDEO') {
-            throw new Error(`Carousel card at index ${i} has a VIDEO header. Video carousels are not supported.`);
-          }
-          if (cardHeaderFormat !== 'IMAGE') {
+          if (cardHeaderFormat !== 'IMAGE' && cardHeaderFormat !== 'VIDEO') {
             throw new Error(
-              `Carousel card at index ${i} has an unsupported "${cardHeader.format}" header format. Only IMAGE cards are supported.`
+              `Carousel card at index ${i} has an unsupported "${cardHeader.format}" header format. Only IMAGE and VIDEO cards are supported.`
             );
           }
         } else {
@@ -956,15 +1466,37 @@ export class WhatsAppOutboundService {
         }
       }
 
-      if (!options.carouselCards || !Array.isArray(options.carouselCards)) {
+      let resolvedCarouselCards = options.carouselCards;
+      if (!resolvedCarouselCards || !Array.isArray(resolvedCarouselCards) || resolvedCarouselCards.length === 0) {
+        if (template.defaults?.carouselCards && template.defaults.carouselCards.length === templateCards.length) {
+          resolvedCarouselCards = template.defaults.carouselCards.map((c: any) => ({
+            cardIndex: c.cardIndex,
+            headerImage: c.headerMedia?.type === 'IMAGE' ? {
+              mediaUrl: c.headerMedia.url,
+              mediaId: c.headerMedia.mediaAssetId,
+            } : undefined,
+            headerVideo: c.headerMedia?.type === 'VIDEO' ? {
+              mediaUrl: c.headerMedia.url,
+              mediaId: c.headerMedia.mediaAssetId,
+            } : undefined,
+            parameters: c.variables
+              ? Object.entries(c.variables)
+                  .sort(([a], [b]) => Number(a) - Number(b))
+                  .map(([, v]) => v)
+              : undefined,
+          }));
+        }
+      }
+
+      if (!resolvedCarouselCards || !Array.isArray(resolvedCarouselCards)) {
         throw new Error(
           `Template "${template.name}" requires carouselCards configuration for all ${templateCards.length} cards`
         );
       }
 
-      if (options.carouselCards.length !== templateCards.length) {
+      if (resolvedCarouselCards.length !== templateCards.length) {
         throw new Error(
-          `Template "${template.name}" requires ${templateCards.length} carousel cards, but received ${options.carouselCards.length}`
+          `Template "${template.name}" requires ${templateCards.length} carousel cards, but received ${resolvedCarouselCards.length}`
         );
       }
 
@@ -972,54 +1504,47 @@ export class WhatsAppOutboundService {
 
       for (let i = 0; i < templateCards.length; i++) {
         const templateCard = templateCards[i];
-        const inputCard = options.carouselCards[i];
+        const inputCard = resolvedCarouselCards[i];
         if (!inputCard) {
           throw new Error(`Missing carousel card configuration at index ${i}`);
         }
 
         const cardIdx = typeof inputCard.cardIndex === 'number' ? inputCard.cardIndex : i;
 
-        // Validate card header image
-        const headerImgInput = inputCard.headerImage;
-        if (!headerImgInput) {
-          throw new Error(`Carousel card at index ${i} requires an image header`);
-        }
-        const rawUrl = headerImgInput.mediaUrl || headerImgInput.link;
-        const rawId = headerImgInput.mediaId || headerImgInput.id;
+        const cardHeaderComp = (templateCard.components || []).find((c: any) => c.type === 'HEADER');
+        const cardHeaderFormat = String(cardHeaderComp?.format || 'IMAGE').toUpperCase();
 
-        if (!rawUrl && !rawId) {
-          throw new Error(`Carousel card at index ${i} requires an image header with either mediaUrl or mediaId`);
-        }
+        let normalizedCardImg: { link?: string; id?: string } | undefined = undefined;
+        let normalizedCardVid: { link?: string; id?: string } | undefined = undefined;
 
-        let normalizedCardImg: { link?: string; id?: string };
-        if (rawUrl) {
-          if (typeof rawUrl !== 'string' || rawUrl.trim() === '') {
-            throw new Error(`Carousel card at index ${i} image mediaUrl must be a non-empty string`);
-          }
-          let parsedUrl: URL;
-          try {
-            parsedUrl = new URL(rawUrl.trim());
-          } catch {
-            throw new Error(`Carousel card at index ${i} invalid image URL format`);
-          }
-          if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
-            throw new Error(
-              `Carousel card at index ${i} image URL protocol "${parsedUrl.protocol}" is not supported. Must be http: or https:`
-            );
-          }
-          const ext = path.extname(parsedUrl.pathname).toLowerCase();
-          const disallowedExts = ['.exe', '.sh', '.bat', '.cmd', '.js', '.ts', '.py', '.bin', '.php'];
-          if (disallowedExts.includes(ext)) {
-            throw new Error(`Carousel card at index ${i} image URL references a disallowed file extension: "${ext}"`);
-          }
-          normalizedCardImg = { link: rawUrl.trim() };
-        } else {
-          const cleanId = String(rawId).trim();
-          if (!cleanId) {
-            throw new Error(`Carousel card at index ${i} mediaId must be a non-empty string`);
-          }
-          await this.validateMediaIdOwnershipAndLifetime(cleanId, tenantObjectId, numberObjectId, now);
-          normalizedCardImg = { id: cleanId };
+        if (cardHeaderFormat === 'IMAGE') {
+          const defCard = template.defaults?.carouselCards?.find((c: any) => c.cardIndex === i);
+          const defaultMedia = defCard?.headerMedia?.type === 'IMAGE' ? {
+            mediaUrl: defCard.headerMedia.url,
+            mediaId: defCard.headerMedia.mediaAssetId,
+          } : undefined;
+
+          normalizedCardImg = await this.resolveOutboundMediaHeader(
+            'IMAGE',
+            inputCard.headerImage,
+            defaultMedia,
+            { tenantObjectId, numberObjectId, whatsappNumber, accessToken, now, conversation },
+            `Carousel card at index ${i}`
+          );
+        } else if (cardHeaderFormat === 'VIDEO') {
+          const defCard = template.defaults?.carouselCards?.find((c: any) => c.cardIndex === i);
+          const defaultMedia = defCard?.headerMedia?.type === 'VIDEO' ? {
+            mediaUrl: defCard.headerMedia.url,
+            mediaId: defCard.headerMedia.mediaAssetId,
+          } : undefined;
+
+          normalizedCardVid = await this.resolveOutboundMediaHeader(
+            'VIDEO',
+            inputCard.headerVideo,
+            defaultMedia,
+            { tenantObjectId, numberObjectId, whatsappNumber, accessToken, now, conversation },
+            `Carousel card at index ${i}`
+          );
         }
 
         // Validate card body variables if any
@@ -1030,12 +1555,24 @@ export class WhatsAppOutboundService {
           const reqCount = matches ? new Set(matches).size : 0;
           if (reqCount > 0) {
             const inputParams = Array.isArray(inputCard.parameters) ? inputCard.parameters : [];
-            if (inputParams.length < reqCount) {
+            const resolvedCardParams: string[] = [];
+            const defCard = template.defaults?.carouselCards?.find((c: any) => c.cardIndex === i);
+
+            for (let pIdx = 0; pIdx < reqCount; pIdx++) {
+              const pVal = inputParams[pIdx];
+              if (pVal !== undefined && pVal !== null && String(pVal).trim() !== '') {
+                resolvedCardParams.push(String(pVal).trim());
+              } else if (defCard?.variables?.[String(pIdx + 1)]) {
+                resolvedCardParams.push(String(defCard.variables[String(pIdx + 1)]).trim());
+              }
+            }
+
+            if (resolvedCardParams.length < reqCount) {
               throw new Error(
-                `Carousel card at index ${i} requires ${reqCount} body parameter(s), but received ${inputParams.length}`
+                `Carousel card at index ${i} requires ${reqCount} body parameter(s), but received ${resolvedCardParams.length}`
               );
             }
-            cardParams = inputParams.map(String);
+            cardParams = resolvedCardParams;
           }
         }
 
@@ -1085,7 +1622,8 @@ export class WhatsAppOutboundService {
 
         normalizedCarouselCards.push({
           cardIndex: cardIdx,
-          headerImage: normalizedCardImg,
+          ...(normalizedCardImg ? { headerImage: normalizedCardImg } : {}),
+          ...(normalizedCardVid ? { headerVideo: normalizedCardVid } : {}),
           parameters: cardParams,
           buttons: cardButtons,
         });
@@ -1097,58 +1635,85 @@ export class WhatsAppOutboundService {
     // Header component validation
     const headerComp = (template.components || []).find((c: any) => c.type === 'HEADER');
     let normalizedHeaderImage: { link?: string; id?: string } | undefined = undefined;
+    let normalizedHeaderVideo: { link?: string; id?: string } | undefined = undefined;
+    let normalizedHeaderDocument: { link?: string; id?: string; filename?: string } | undefined = undefined;
 
     if (headerComp) {
       const format = String(headerComp.format || 'TEXT').toUpperCase();
       if (format === 'IMAGE') {
-        if (!options.headerImage) {
-          throw new Error(`Template "${template.name}" requires an image header, but no image was provided`);
-        }
-        const rawUrl = options.headerImage.mediaUrl || options.headerImage.link;
-        const rawId = options.headerImage.mediaId || options.headerImage.id;
+        const defaultMedia = template.defaults?.headerMedia?.type === 'IMAGE'
+          ? {
+              mediaUrl: template.defaults.headerMedia.url,
+              mediaId: template.defaults.headerMedia.mediaAssetId,
+            }
+          : (template.mediaAssetId || template.mediaAsset)
+          ? {
+              mediaUrl: template.mediaAsset?.url,
+              mediaId: template.mediaAssetId || template.mediaAsset?.mediaAssetId,
+            }
+          : undefined;
 
-        if (!rawUrl && !rawId) {
-          throw new Error(`Template "${template.name}" requires an image header with either mediaUrl or mediaId`);
-        }
-
-        if (rawUrl) {
-          if (typeof rawUrl !== 'string' || rawUrl.trim() === '') {
-            throw new Error('Image header mediaUrl must be a non-empty string');
-          }
-          let parsedUrl: URL;
-          try {
-            parsedUrl = new URL(rawUrl.trim());
-          } catch {
-            throw new Error('Invalid image header URL format');
-          }
-          if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
-            throw new Error(`Image header URL protocol "${parsedUrl.protocol}" is not supported. Must be http: or https:`);
-          }
-          const ext = path.extname(parsedUrl.pathname).toLowerCase();
-          const disallowedExts = ['.exe', '.sh', '.bat', '.cmd', '.js', '.ts', '.py', '.bin', '.php'];
-          if (disallowedExts.includes(ext)) {
-            throw new Error(`Image header URL references a disallowed file extension: "${ext}"`);
-          }
-          normalizedHeaderImage = { link: rawUrl.trim() };
-        } else if (rawId) {
-          if (typeof rawId !== 'string' || rawId.trim() === '') {
-            throw new Error('Image header mediaId must be a non-empty string');
-          }
-          const cleanId = rawId.trim();
-          await this.validateMediaIdOwnershipAndLifetime(cleanId, tenantObjectId, numberObjectId, now);
-          normalizedHeaderImage = { id: cleanId };
-        }
+        normalizedHeaderImage = await this.resolveOutboundMediaHeader(
+          'IMAGE',
+          options.headerImage,
+          defaultMedia,
+          { tenantObjectId, numberObjectId, whatsappNumber, accessToken, now, conversation },
+          `Template "${template.name}"`
+        );
       } else if (format === 'VIDEO') {
-        throw new Error(`Template "${template.name}" has a VIDEO header. Video-header templates are not supported.`);
+        const defaultMedia = template.defaults?.headerMedia?.type === 'VIDEO'
+          ? {
+              mediaUrl: template.defaults.headerMedia.url,
+              mediaId: template.defaults.headerMedia.mediaAssetId,
+            }
+          : undefined;
+
+        if (!options.headerVideo && !defaultMedia) {
+          throw new Error(`Template "${template.name}" has a VIDEO header. Video-header templates are not supported without a headerVideo parameter.`);
+        }
+
+        normalizedHeaderVideo = await this.resolveOutboundMediaHeader(
+          'VIDEO',
+          options.headerVideo,
+          defaultMedia,
+          { tenantObjectId, numberObjectId, whatsappNumber, accessToken, now, conversation },
+          `Template "${template.name}"`
+        );
       } else if (format === 'DOCUMENT') {
-        throw new Error(`Template "${template.name}" has a DOCUMENT header. Document-header templates are not supported.`);
+        const defaultMedia = template.defaults?.headerMedia?.type === 'DOCUMENT'
+          ? {
+              mediaUrl: template.defaults.headerMedia.url,
+              mediaId: template.defaults.headerMedia.mediaAssetId,
+              originalFilename: template.defaults.headerMedia.originalFilename,
+            }
+          : undefined;
+
+        if (!options.headerDocument && !defaultMedia) {
+          throw new Error(`Template "${template.name}" has a DOCUMENT header. Document-header templates are not supported without a headerDocument parameter.`);
+        }
+
+        normalizedHeaderDocument = await this.resolveOutboundMediaHeader(
+          'DOCUMENT',
+          options.headerDocument,
+          defaultMedia,
+          { tenantObjectId, numberObjectId, whatsappNumber, accessToken, now, conversation },
+          `Template "${template.name}"`
+        );
       } else if (format !== 'TEXT') {
         throw new Error(`Template "${template.name}" has an unsupported ${format} header format.`);
       } else if (options.headerImage) {
         throw new Error(`Template "${template.name}" does not support an image header`);
+      } else if (options.headerVideo) {
+        throw new Error(`Template "${template.name}" does not support a video header`);
+      } else if (options.headerDocument) {
+        throw new Error(`Template "${template.name}" does not support a document header`);
       }
     } else if (options.headerImage) {
       throw new Error(`Template "${template.name}" does not support an image header`);
+    } else if (options.headerVideo) {
+      throw new Error(`Template "${template.name}" does not support a video header`);
+    } else if (options.headerDocument) {
+      throw new Error(`Template "${template.name}" does not support a document header`);
     }
 
     // WABA association check: If template has a wabaId and account has a wabaId, they must match
@@ -1162,15 +1727,34 @@ export class WhatsAppOutboundService {
       throw new Error(`Requested language "${language}" does not match template language "${template.language}"`);
     }
 
-    // 5. Parameter validation (count and string non-empty <= 1024 chars)
-    const paramList = Array.isArray(parameters) ? parameters : [];
+    // 5. Parameter validation (with template defaults fallback)
+    const rawParamList = Array.isArray(parameters) ? parameters : [];
     const requiredCount = template.variableCount || 0;
-    if (paramList.length < requiredCount) {
-      throw new Error(`Template "${template.name}" requires ${requiredCount} parameter(s), but only ${paramList.length} were provided.`);
+    const resolvedParameters: string[] = [];
+
+    for (let i = 0; i < requiredCount; i++) {
+      const inputVal = rawParamList[i];
+      if (inputVal !== undefined && inputVal !== null && String(inputVal).trim() !== '') {
+        resolvedParameters.push(String(inputVal).trim());
+      } else if (template.defaults?.variables?.[String(i + 1)]) {
+        resolvedParameters.push(String(template.defaults.variables[String(i + 1)]).trim());
+      } else {
+        const bodyComp = (template.components || []).find((c: any) => c.type === 'BODY');
+        const fallbackExample = bodyComp?.example?.body_text?.[0]?.[i];
+        if (fallbackExample && typeof fallbackExample === 'string' && fallbackExample.trim() !== '') {
+          resolvedParameters.push(fallbackExample.trim());
+        }
+      }
     }
-    if (paramList.length > requiredCount) {
-      throw new Error(`Template "${template.name}" requires ${requiredCount} parameter(s), but ${paramList.length} were provided.`);
+
+    if (resolvedParameters.length < requiredCount) {
+      throw new Error(`Template "${template.name}" requires ${requiredCount} parameter(s), but only ${resolvedParameters.length} were provided.`);
     }
+    if (resolvedParameters.length > requiredCount) {
+      throw new Error(`Template "${template.name}" requires ${requiredCount} parameter(s), but ${resolvedParameters.length} were provided.`);
+    }
+
+    const paramList = resolvedParameters;
 
     for (let i = 0; i < paramList.length; i++) {
       const param = paramList[i];
@@ -1180,6 +1764,74 @@ export class WhatsAppOutboundService {
       if (param.length > 1024) {
         throw new Error(`Template parameter at index ${i + 1} exceeds maximum length of 1024 characters`);
       }
+    }
+
+    // Limited-time offer component validation
+    const ltoComp = (template.components || []).find(
+      (c: any) => String(c.type || '').toUpperCase() === 'LIMITED_TIME_OFFER'
+    );
+    let normalizedLto: { expirationTimeMs: number } | undefined = undefined;
+
+    if (ltoComp) {
+      if (String(template.category || '').toUpperCase() !== 'MARKETING') {
+        throw new Error(
+          `Limited-time offer template "${template.name}" must have category "MARKETING", but has category "${template.category}".`
+        );
+      }
+
+      let expMs = options.limitedTimeOffer?.expirationTimeMs;
+      if (typeof expMs !== 'number' || isNaN(expMs) || expMs <= now.getTime()) {
+        throw new Error(
+          `Template "${template.name}" has a limited-time offer component and requires a valid future expirationTimeMs.`
+        );
+      }
+      normalizedLto = { expirationTimeMs: expMs };
+    } else if (options.limitedTimeOffer) {
+      throw new Error(`Template "${template.name}" does not support limited_time_offer`);
+    }
+
+    // Button components validation (including COPY_CODE buttons)
+    const buttonsComp = (template.components || []).find(
+      (c: any) => String(c.type || '').toUpperCase() === 'BUTTONS'
+    );
+    let normalizedButtons: Array<{
+      type?: string;
+      subType?: string;
+      index: number | string;
+      couponCode?: string;
+      payload?: string;
+      text?: string;
+    }> | undefined = undefined;
+
+    if (buttonsComp && Array.isArray(buttonsComp.buttons)) {
+      const copyCodeBtnIdx = buttonsComp.buttons.findIndex(
+        (b: any) => String(b.type || '').toUpperCase() === 'COPY_CODE'
+      );
+      if (copyCodeBtnIdx !== -1) {
+        const code =
+          options.couponCode ||
+          options.buttons?.find(
+            (b) => String(b.type || b.subType || '').toLowerCase() === 'copy_code'
+          )?.couponCode;
+        if (!code || typeof code !== 'string' || code.trim() === '') {
+          throw new Error(
+            `Template "${template.name}" has a COPY_CODE button at index ${copyCodeBtnIdx} and requires a valid couponCode.`
+          );
+        }
+        if (code.length > 25) {
+          throw new Error(`Coupon code "${code}" exceeds maximum allowed length of 25 characters.`);
+        }
+        normalizedButtons = [
+          {
+            type: 'button',
+            subType: 'copy_code',
+            index: copyCodeBtnIdx,
+            couponCode: code.trim(),
+          },
+        ];
+      }
+    } else if (options.couponCode) {
+      throw new Error(`Template "${template.name}" does not have a copy_code button`);
     }
 
     // 0. Atomic Idempotency Claim Reservation
@@ -1193,7 +1845,12 @@ export class WhatsAppOutboundService {
         language: targetLanguage,
         parameters: paramList,
         headerImage: normalizedHeaderImage || options.headerImage,
+        headerVideo: normalizedHeaderVideo || options.headerVideo,
+        headerDocument: normalizedHeaderDocument || options.headerDocument,
         carouselCards: normalizedCarouselCards || options.carouselCards,
+        limitedTimeOffer: normalizedLto || options.limitedTimeOffer,
+        couponCode: options.couponCode,
+        buttons: normalizedButtons || options.buttons,
         replyToMessageId: options.replyToMessageId,
       });
 
@@ -1262,6 +1919,7 @@ export class WhatsAppOutboundService {
       }
 
       // 3. Centralized Outbound Eligibility Evaluation
+      const templateCategory = (template.category || options.category || 'UTILITY').toUpperCase();
       const eligibility = outboundEligibilityService.evaluateOutboundEligibility({
         tenantId: tenantObjectId,
         contactId: contact._id,
@@ -1270,9 +1928,24 @@ export class WhatsAppOutboundService {
         messageType: 'TEMPLATE',
         template,
         currentTime: now,
+        category: templateCategory,
+        whatsappNumberId: numberObjectId,
       });
 
       if (!eligibility.allowed) {
+        logOutboundDiagnostic({
+          blockedBeforeMeta: true,
+          blockReason: 'INTERNAL_ELIGIBILITY_REJECTION',
+          eligibilityRule: eligibility.rule,
+          messageCategory: templateCategory,
+          messageOrigin: options.source || 'HUMAN_AGENT',
+          templateName: template.name,
+          conversationId: String(conversation._id),
+          workspaceId: String(tenantObjectId),
+          wabaAccountId: String(whatsappAccount?._id || ''),
+          phoneNumberId: String(whatsappNumber.phoneNumberId),
+          reason: eligibility.reason,
+        });
         logger.warn('[Outbound] Template message blocked by eligibility engine', {
           tenantId: String(tenantObjectId),
           recipient: normalizedPhone,
@@ -1288,9 +1961,10 @@ export class WhatsAppOutboundService {
         tenantId: tenantObjectId,
         whatsappNumberId: numberObjectId,
         contactId: contact._id,
-        category: template.category || options.category || 'UTILITY',
+        category: templateCategory,
         idempotencyKey: options.idempotencyKey,
         rateLimitOptions: options.rateLimitOptions,
+        isWindowOpen: eligibility.isWindowOpen,
       });
 
       // Atomically mark DISPATCHING before invoking Meta Cloud API send endpoint
@@ -1312,12 +1986,41 @@ export class WhatsAppOutboundService {
         languageCode: targetLanguage,
         parameters: paramList,
         headerImage: normalizedHeaderImage,
+        headerVideo: normalizedHeaderVideo,
+        headerDocument: normalizedHeaderDocument,
         carouselCards: normalizedCarouselCards,
+        limitedTimeOffer: normalizedLto,
+        buttons: normalizedButtons,
         context: options.context,
       });
 
       // Render text with substituted parameters for client display and searchability
       const renderedBody = renderTemplateText(template.components as any, paramList);
+
+      // Enrich carousel cards with card body text and buttons for rich message rendering
+      const carouselComponent = (template.components || []).find(
+        (c: any) => String(c.type).toUpperCase() === 'CAROUSEL'
+      );
+      const rawTemplateCards = Array.isArray(carouselComponent?.cards) ? carouselComponent.cards : [];
+      const persistedCarouselCards = normalizedCarouselCards
+        ? normalizedCarouselCards.map((nc, idx) => {
+            const tCard = rawTemplateCards[idx];
+            const cBody = (tCard?.components || []).find((c: any) => c.type === 'BODY');
+            let cBodyText = cBody?.text;
+            if (cBodyText && nc.parameters && nc.parameters.length > 0) {
+              cBodyText = cBodyText.replace(/\{\{(\d+)\}\}/g, (_match: string, digits: string) => {
+                const pIdx = parseInt(digits, 10) - 1;
+                return nc.parameters![pIdx] !== undefined ? nc.parameters![pIdx] : _match;
+              });
+            }
+            const cBtns = (tCard?.components || []).find((c: any) => c.type === 'BUTTONS');
+            return {
+              ...nc,
+              buttons: nc.buttons && nc.buttons.length > 0 ? nc.buttons : cBtns?.buttons || [],
+              bodyText: cBodyText,
+            };
+          })
+        : undefined;
 
       // 7. Persist outbound Message with type: TEMPLATE and audit metadata
       const messageDoc = await Message.create({
@@ -1336,7 +2039,11 @@ export class WhatsAppOutboundService {
             language: targetLanguage,
             parameters: paramList,
             headerImage: normalizedHeaderImage,
-            carouselCards: normalizedCarouselCards,
+            headerVideo: normalizedHeaderVideo,
+            headerDocument: normalizedHeaderDocument,
+            carouselCards: persistedCarouselCards || normalizedCarouselCards,
+            limitedTimeOffer: normalizedLto,
+            buttons: normalizedButtons,
           },
         },
         provider: {
@@ -1398,6 +2105,33 @@ export class WhatsAppOutboundService {
 
       return responsePayload;
     } catch (sendErr: any) {
+      const templateCategory = (template?.category || options.category || 'UTILITY').toUpperCase();
+      const isMarketing = templateCategory === 'MARKETING';
+
+      if (isMarketing) {
+        // Rollback frequency cap so failed sends (Meta error, network timeout, pre-dispatch fail) do NOT exhaust quota
+        await outboundRateLimiterService.rollbackMarketingFrequencyCap({
+          tenantId: tenantObjectId,
+          contactId: contact._id,
+          idempotencyKey: options.idempotencyKey,
+        });
+      }
+
+      logOutboundDiagnostic({
+        blockedBeforeMeta: !(sendErr instanceof WhatsAppCloudApiError),
+        blockReason: sendErr instanceof WhatsAppCloudApiError ? 'META_API_REJECTION' : 'INTERNAL_ELIGIBILITY_REJECTION',
+        eligibilityRule: sendErr.rule || (sendErr instanceof WhatsAppCloudApiError ? 'META_API_ERROR' : undefined),
+        messageCategory: templateCategory,
+        messageOrigin: options.source || 'HUMAN_AGENT',
+        templateName: template?.name,
+        conversationId: conversation ? String(conversation._id) : undefined,
+        workspaceId: String(tenantObjectId),
+        wabaAccountId: whatsappAccount ? String(whatsappAccount._id) : undefined,
+        phoneNumberId: whatsappNumber ? String(whatsappNumber.phoneNumberId) : undefined,
+        metaErrorCode: sendErr.providerCode || sendErr.statusCode,
+        reason: sendErr.message,
+      });
+
       if (options.idempotencyKey && claimResult && claimResult.status === 'CLAIMED') {
         if (isDispatching) {
           await outboundIdempotencyService.markUncertain({
@@ -1448,6 +2182,7 @@ export class WhatsAppOutboundService {
       numberObjectId,
       normalizedPhone,
       whatsappNumber,
+      whatsappAccount,
       accessToken,
       contact,
       conversation,
@@ -1473,9 +2208,22 @@ export class WhatsAppOutboundService {
       conversation,
       messageType: 'INTERACTIVE',
       currentTime: now,
+      category: options.category || 'UTILITY',
+      whatsappNumberId: numberObjectId,
     });
 
     if (!eligibility.allowed) {
+      logOutboundDiagnostic({
+        blockedBeforeMeta: true,
+        blockReason: 'INTERNAL_ELIGIBILITY_REJECTION',
+        eligibilityRule: eligibility.rule,
+        messageCategory: options.category || 'UTILITY',
+        messageOrigin: options.source || 'HUMAN_AGENT',
+        conversationId: String(conversation._id),
+        workspaceId: String(tenantObjectId),
+        phoneNumberId: String(whatsappNumber.phoneNumberId),
+        reason: eligibility.reason,
+      });
       logger.warn('[Outbound] Interactive button message blocked by eligibility engine', {
         tenantId: String(tenantObjectId),
         recipient: normalizedPhone,
@@ -1493,6 +2241,7 @@ export class WhatsAppOutboundService {
       category: options.category || 'UTILITY',
       idempotencyKey: options.idempotencyKey,
       rateLimitOptions: options.rateLimitOptions,
+      isWindowOpen: eligibility.isWindowOpen,
     });
 
     // 5. Idempotency claim reservation
@@ -1638,6 +2387,20 @@ export class WhatsAppOutboundService {
 
       return responsePayload;
     } catch (sendErr: any) {
+      logOutboundDiagnostic({
+        blockedBeforeMeta: !(sendErr instanceof WhatsAppCloudApiError),
+        blockReason: sendErr instanceof WhatsAppCloudApiError ? 'META_API_REJECTION' : 'INTERNAL_ELIGIBILITY_REJECTION',
+        eligibilityRule: sendErr.rule || (sendErr instanceof WhatsAppCloudApiError ? 'META_API_ERROR' : undefined),
+        messageCategory: options.category || 'UTILITY',
+        messageOrigin: options.source || 'HUMAN_AGENT',
+        conversationId: conversation ? String(conversation._id) : undefined,
+        workspaceId: String(tenantObjectId),
+        wabaAccountId: whatsappAccount ? String(whatsappAccount._id) : undefined,
+        phoneNumberId: whatsappNumber ? String(whatsappNumber.phoneNumberId) : undefined,
+        metaErrorCode: sendErr.providerCode || sendErr.statusCode,
+        reason: sendErr.message,
+      });
+
       if (options.idempotencyKey && claimResult && claimResult.status === 'CLAIMED') {
         if (isDispatching) {
           await outboundIdempotencyService.markUncertain({

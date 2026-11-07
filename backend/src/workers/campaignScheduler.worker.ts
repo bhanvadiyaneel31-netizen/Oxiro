@@ -65,17 +65,27 @@ export function getCampaignSchedulerWorker(): Worker<CampaignSchedulerJobPayload
 }
 
 /**
- * Gracefully shuts down the Campaign Scheduler Worker.
+ * Gracefully shuts down the Campaign Scheduler Worker with a bounded timeout.
  */
-export async function closeCampaignSchedulerWorker(): Promise<void> {
+export async function closeCampaignSchedulerWorker(timeoutMs: number = 1500): Promise<void> {
   if (schedulerWorker) {
+    const worker = schedulerWorker;
+    schedulerWorker = null;
     try {
-      await schedulerWorker.close();
-      logger.info('🛑 [CampaignSchedulerWorker] Closed successfully');
+      let timer: NodeJS.Timeout | null = null;
+      const timeoutPromise = new Promise<void>((resolve) => {
+        timer = setTimeout(() => {
+          logger.warn(`⚠️ [CampaignSchedulerWorker] Close timed out after ${timeoutMs}ms`);
+          resolve();
+        }, timeoutMs);
+      });
+      const closePromise = worker.close().then(() => {
+        if (timer) clearTimeout(timer);
+        logger.info('🛑 [CampaignSchedulerWorker] Closed successfully');
+      });
+      await Promise.race([closePromise, timeoutPromise]);
     } catch (err) {
       logger.error('❌ [CampaignSchedulerWorker] Error closing worker:', err);
-    } finally {
-      schedulerWorker = null;
     }
   }
 }

@@ -247,6 +247,25 @@ test('▶ Phase 1: Image-Header WhatsApp Templates Suite', async (suite) => {
         { type: 'BODY', text: 'Tenant B exclusive deal' },
       ],
     });
+
+    // Authoritative uploaded media record for Tenant A and waNumberA
+    await Message.create({
+      tenantId: tenantAId,
+      conversationId: convA._id,
+      contactId: contactA._id,
+      whatsappNumberId: waNumberA._id,
+      direction: 'OUTBOUND',
+      type: 'IMAGE',
+      content: {
+        media: {
+          mediaId: 'meta_media_upload_id_778899',
+          uploadedAt: new Date(),
+          uploadProvenance: 'OXIRIO_OUTBOUND_UPLOAD',
+        },
+      },
+      provider: { messageId: `wamid.upload_seed_${Date.now()}` },
+      createdAt: new Date(),
+    });
   });
 
   suite.beforeEach(() => {
@@ -356,6 +375,22 @@ test('▶ Phase 1: Image-Header WhatsApp Templates Suite', async (suite) => {
         });
       },
       /requires an image header with either mediaUrl or mediaId/
+    );
+    assert.strictEqual(providerDispatches.length, 0);
+
+    // 2b2. Unknown media ID without authoritative local upload record is rejected before dispatch
+    await assert.rejects(
+      async () => {
+        await whatsappOutboundService.sendTemplateMessage({
+          tenantId: tenantAId,
+          whatsappNumberId: waNumberA._id,
+          to: contactA.phone,
+          templateId: approvedImageTemplateA._id,
+          parameters: ['Alice'],
+          headerImage: { mediaId: 'unverified_unknown_media_id_888' },
+        });
+      },
+      /validity or ownership could not be established/
     );
     assert.strictEqual(providerDispatches.length, 0);
 
@@ -608,7 +643,11 @@ test('▶ Phase 1: Image-Header WhatsApp Templates Suite', async (suite) => {
       direction: 'OUTBOUND',
       type: 'IMAGE',
       content: {
-        media: { mediaId: tenantBMediaId },
+        media: {
+          mediaId: tenantBMediaId,
+          uploadedAt: new Date(),
+          uploadProvenance: 'OXIRIO_OUTBOUND_UPLOAD',
+        },
       },
       provider: { messageId: `wamid.b_${Date.now()}` },
     });

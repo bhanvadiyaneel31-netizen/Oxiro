@@ -84,22 +84,111 @@ export const InteractiveExperiencesView: React.FC = () => {
   const handleLoadPreset = async () => {
     try {
       setLoading(true);
-      const res = await api.interactiveExperiences.getPreset();
-      if (res.success && res.preset) {
-        const p = res.preset;
-        setEditingId(null);
-        setFormName(p.name || '');
-        setFormDescription(p.description || '');
-        setFormEnabled(true);
-        setFormKeywords(Array.isArray(p.triggerKeywords) ? p.triggerKeywords.join(', ') : '');
-        setFormHeader(p.welcomeMessage?.headerText || '');
-        setFormBody(p.welcomeMessage?.bodyText || '');
-        setFormFooter(p.welcomeMessage?.footerText || '');
-        setFormButtons(p.welcomeMessage?.buttons || []);
-        setFormActions(p.buttonActions || []);
-        setFallbackText(p.fallbackAction?.textMessage || '');
-        setIsEditorOpen(true);
+      setError(null);
+      let presetData: any = null;
+      try {
+        const res = await api.interactiveExperiences.getPreset();
+        if (res.success && res.preset) {
+          presetData = res.preset;
+        }
+      } catch {
+        // Fallback to standard Jasper's Market definition if endpoint is unreachable
       }
+
+      if (!presetData) {
+        presetData = {
+          name: "Jasper's Market Experience",
+          description: "Interactive customer welcome journey inspired by Meta's Jasper's Market sample.",
+          triggerKeywords: ['start', 'menu', 'help', 'hi', 'hello', 'market'],
+          welcomeMessage: {
+            headerText: "Welcome to Jasper's Market!",
+            bodyText: "Welcome to Jasper's Market! What can we help you with today?",
+            footerText: 'Select an option below:',
+            buttons: [
+              { id: 'reply-interactive-with-media', title: 'Shop online' },
+              { id: 'reply-media-card-carousel', title: 'Get recipe ideas' },
+              { id: 'reply-offer', title: 'Current promo' },
+            ],
+          },
+          buttonActions: [
+            {
+              buttonId: 'reply-interactive-with-media',
+              actionType: 'TEMPLATE',
+              templateName: 'grocery_delivery_utility',
+              templateLanguage: 'en_US',
+              templateHeaderImage: {
+                mediaUrl:
+                  'https://scontent.xx.fbcdn.net/mci_ab/uap/asset_manager/id/?ab_b=e&ab_page=AssetManagerID&ab_entry=1530053877871776',
+              },
+            },
+            {
+              buttonId: 'reply-media-card-carousel',
+              actionType: 'TEMPLATE',
+              templateName: 'recipe_media_carousel',
+              templateLanguage: 'en_US',
+              templateCarouselCards: [
+                {
+                  cardIndex: 0,
+                  headerImage: {
+                    mediaUrl:
+                      'https://scontent.xx.fbcdn.net/mci_ab/uap/asset_manager/id/?ab_b=e&ab_page=AssetManagerID&ab_entry=1389202275965231',
+                  },
+                },
+                {
+                  cardIndex: 1,
+                  headerImage: {
+                    mediaUrl:
+                      'https://scontent.xx.fbcdn.net/mci_ab/uap/asset_manager/id/?ab_b=e&ab_page=AssetManagerID&ab_entry=3255815791260974',
+                  },
+                },
+              ],
+            },
+            {
+              buttonId: 'reply-offer',
+              actionType: 'TEMPLATE',
+              templateName: 'strawberries_limited_offer',
+              templateLanguage: 'en_US',
+              templateHeaderImage: {
+                mediaUrl:
+                  'https://scontent.xx.fbcdn.net/mci_ab/uap/asset_manager/id/?ab_b=e&ab_page=AssetManagerID&ab_entry=1393969325614091',
+              },
+              templateCouponCode: 'BERRIES20',
+              templateLimitedTimeOffer: {
+                expirationHours: 48,
+              },
+            },
+          ],
+          fallbackAction: {
+            enabled: true,
+            actionType: 'TEXT',
+            textMessage: "Welcome to Jasper's Market! What can we help you with today?",
+          },
+        };
+      }
+
+      setEditingId(null);
+      setFormName(presetData.name || '');
+      setFormDescription(presetData.description || '');
+      setFormEnabled(true);
+      setFormKeywords(Array.isArray(presetData.triggerKeywords) ? presetData.triggerKeywords.join(', ') : '');
+      setFormHeader(presetData.welcomeMessage?.headerText || '');
+      setFormBody(presetData.welcomeMessage?.bodyText || '');
+      setFormFooter(presetData.welcomeMessage?.footerText || '');
+      setFormButtons(presetData.welcomeMessage?.buttons || []);
+
+      // Auto-match template IDs from available synced templates
+      const syncedActions = (presetData.buttonActions || []).map((action: any) => {
+        if (action.actionType === 'TEMPLATE' && action.templateName) {
+          const matched = templates.find((t) => t.name === action.templateName);
+          if (matched) {
+            return { ...action, templateId: matched._id, templateName: matched.name };
+          }
+        }
+        return action;
+      });
+      setFormActions(syncedActions);
+      setFallbackText(presetData.fallbackAction?.textMessage || '');
+      setIsEditorOpen(true);
     } catch (err: any) {
       setError('Failed to load preset: ' + err.message);
     } finally {
@@ -227,7 +316,7 @@ export const InteractiveExperiencesView: React.FC = () => {
         return;
       }
 
-      // Check button titles <= 20 chars
+      // Check button titles and action compatibility
       for (const btn of formButtons) {
         if (!btn.title.trim()) {
           setError(`Button title for "${btn.id}" cannot be empty`);
@@ -238,6 +327,32 @@ export const InteractiveExperiencesView: React.FC = () => {
           setError(`Button title "${btn.title}" exceeds maximum length of 20 characters`);
           setSaving(false);
           return;
+        }
+
+        const action = formActions.find((a) => a.buttonId === btn.id);
+        if (action?.actionType === 'TEMPLATE') {
+          if (!action.templateId && !action.templateName) {
+            setError(`Button "${btn.title}" requires an approved template to be selected`);
+            setSaving(false);
+            return;
+          }
+          const matchedTmpl = templates.find(
+            (t) => (action.templateId && t._id === action.templateId) || (action.templateName && t.name === action.templateName)
+          );
+          if (!matchedTmpl) {
+            setError(
+              `Button "${btn.title}" requires template "${action.templateName || 'selected'}", which is not found in your synced templates. Please sync it in Template Management first.`
+            );
+            setSaving(false);
+            return;
+          }
+          if (matchedTmpl.status !== 'APPROVED') {
+            setError(
+              `Button "${btn.title}" uses template "${matchedTmpl.name}" with status ${matchedTmpl.status}. Only APPROVED templates can be deployed.`
+            );
+            setSaving(false);
+            return;
+          }
         }
       }
 
@@ -759,50 +874,173 @@ export const InteractiveExperiencesView: React.FC = () => {
                                 ))}
                               </select>
 
-                              {action.templateId && (() => {
-                                const selectedTmpl = templates.find((t) => t._id === action.templateId);
-                                if (!selectedTmpl) return null;
-                                const isApproved = selectedTmpl.status === 'APPROVED';
-                                const carouselComp = (selectedTmpl.components || []).find((c: any) => c.type === 'CAROUSEL');
+                              {/* Template Resolution and Configuration */}
+                              {(() => {
+                                const selectedTmpl = templates.find(
+                                  (t) => (action.templateId && t._id === action.templateId) || (action.templateName && t.name === action.templateName)
+                                );
+                                const isApproved = selectedTmpl?.status === 'APPROVED';
+                                const carouselComp = (selectedTmpl?.components || []).find((c: any) => c.type === 'CAROUSEL');
                                 const cards = carouselComp && Array.isArray(carouselComp.cards) ? carouselComp.cards : [];
+                                const headerComp = (selectedTmpl?.components || []).find((c: any) => c.type === 'HEADER' && c.format === 'IMAGE');
+                                const offerComp = (selectedTmpl?.components || []).find((c: any) => c.type === 'LIMITED_TIME_OFFER');
+                                const hasHeaderImage = !!headerComp || !!action.templateHeaderImage;
+                                const hasOffer = !!offerComp || !!action.templateCouponCode || !!action.templateLimitedTimeOffer;
 
                                 return (
                                   <div style={{ marginTop: '0.35rem' }}>
-                                    <div
-                                      style={{
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: '0.5rem',
-                                        fontSize: '0.75rem',
-                                        color: isApproved ? '#10b981' : '#eab308',
-                                      }}
-                                    >
-                                      <span
-                                        className={`template-status-pill ${
-                                          isApproved ? 'approved' : 'pending'
-                                        }`}
+                                    {selectedTmpl ? (
+                                      <div
+                                        style={{
+                                          display: 'flex',
+                                          alignItems: 'center',
+                                          gap: '0.5rem',
+                                          fontSize: '0.75rem',
+                                          color: isApproved ? '#10b981' : '#eab308',
+                                        }}
                                       >
-                                        {selectedTmpl.status}
-                                      </span>
-                                      {carouselComp && (
                                         <span
-                                          style={{
-                                            background: '#3b82f6',
-                                            color: '#ffffff',
-                                            padding: '2px 6px',
-                                            borderRadius: '4px',
-                                            fontSize: '0.7rem',
-                                            fontWeight: 600,
-                                          }}
-                                          data-testid={`carousel-badge-${idx}`}
+                                          className={`template-status-pill ${
+                                            isApproved ? 'approved' : 'pending'
+                                          }`}
                                         >
-                                          CAROUSEL ({cards.length} Cards)
+                                          {selectedTmpl.status}
                                         </span>
-                                      )}
-                                      {!isApproved && (
-                                        <span>⚠️ Only APPROVED templates can be delivered to customers.</span>
-                                      )}
-                                    </div>
+                                        {carouselComp && (
+                                          <span
+                                            style={{
+                                              background: '#3b82f6',
+                                              color: '#ffffff',
+                                              padding: '2px 6px',
+                                              borderRadius: '4px',
+                                              fontSize: '0.7rem',
+                                              fontWeight: 600,
+                                            }}
+                                            data-testid={`carousel-badge-${idx}`}
+                                          >
+                                            CAROUSEL ({cards.length} Cards)
+                                          </span>
+                                        )}
+                                        {hasOffer && (
+                                          <span
+                                            style={{
+                                              background: '#d97706',
+                                              color: '#ffffff',
+                                              padding: '2px 6px',
+                                              borderRadius: '4px',
+                                              fontSize: '0.7rem',
+                                              fontWeight: 600,
+                                            }}
+                                            data-testid={`offer-badge-${idx}`}
+                                          >
+                                            OFFER
+                                          </span>
+                                        )}
+                                        {!isApproved && (
+                                          <span>⚠️ Only APPROVED templates can be delivered to customers.</span>
+                                        )}
+                                      </div>
+                                    ) : action.templateName ? (
+                                      <div
+                                        style={{
+                                          background: 'rgba(239, 68, 68, 0.1)',
+                                          border: '1px solid rgba(239, 68, 68, 0.3)',
+                                          borderRadius: '4px',
+                                          padding: '0.4rem 0.6rem',
+                                          fontSize: '0.75rem',
+                                          color: '#ef4444',
+                                        }}
+                                        data-testid={`missing-template-warning-${idx}`}
+                                      >
+                                        ⚠️ Required template <strong>"{action.templateName}"</strong> is not yet synced in your Template Manager.
+                                      </div>
+                                    ) : null}
+
+                                    {/* Header Image Config */}
+                                    {hasHeaderImage && (
+                                      <div
+                                        style={{
+                                          marginTop: '0.5rem',
+                                          background: 'rgba(15, 23, 42, 0.6)',
+                                          padding: '0.5rem',
+                                          borderRadius: '6px',
+                                          border: '1px solid #334155',
+                                        }}
+                                        data-testid={`header-image-config-${idx}`}
+                                      >
+                                        <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: '#e2e8f0', marginBottom: '0.2rem' }}>
+                                          Header Image (URL or Meta Media ID)
+                                        </label>
+                                        <input
+                                          type="text"
+                                          className="form-input"
+                                          placeholder="https://... or Meta Media ID"
+                                          value={
+                                            action.templateHeaderImage?.mediaUrl ||
+                                            action.templateHeaderImage?.link ||
+                                            action.templateHeaderImage?.mediaId ||
+                                            action.templateHeaderImage?.id ||
+                                            ''
+                                          }
+                                          onChange={(e) => {
+                                            const val = e.target.value.trim();
+                                            const isUrl = val.startsWith('http://') || val.startsWith('https://');
+                                            handleUpdateAction(btn.id, {
+                                              templateHeaderImage: val ? (isUrl ? { mediaUrl: val, link: val } : { mediaId: val, id: val }) : undefined,
+                                            });
+                                          }}
+                                          data-testid={`header-image-input-${idx}`}
+                                        />
+                                      </div>
+                                    )}
+
+                                    {/* Limited Time Offer Config */}
+                                    {hasOffer && (
+                                      <div
+                                        style={{
+                                          marginTop: '0.5rem',
+                                          background: 'rgba(15, 23, 42, 0.6)',
+                                          padding: '0.5rem',
+                                          borderRadius: '6px',
+                                          border: '1px solid #334155',
+                                          display: 'flex',
+                                          gap: '0.5rem',
+                                        }}
+                                        data-testid={`offer-config-${idx}`}
+                                      >
+                                        <div style={{ flex: 1 }}>
+                                          <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: '#e2e8f0', marginBottom: '0.2rem' }}>
+                                            Coupon Code
+                                          </label>
+                                          <input
+                                            type="text"
+                                            className="form-input"
+                                            placeholder="e.g. BERRIES20"
+                                            value={action.templateCouponCode || ''}
+                                            onChange={(e) => handleUpdateAction(btn.id, { templateCouponCode: e.target.value.trim() })}
+                                            data-testid={`coupon-code-input-${idx}`}
+                                          />
+                                        </div>
+                                        <div style={{ width: '130px' }}>
+                                          <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: '#e2e8f0', marginBottom: '0.2rem' }}>
+                                            Expires In (Hours)
+                                          </label>
+                                          <input
+                                            type="number"
+                                            className="form-input"
+                                            min={1}
+                                            max={168}
+                                            value={action.templateLimitedTimeOffer?.expirationHours || 48}
+                                            onChange={(e) =>
+                                              handleUpdateAction(btn.id, {
+                                                templateLimitedTimeOffer: { expirationHours: parseInt(e.target.value, 10) || 48 },
+                                              })
+                                            }
+                                            data-testid={`offer-hours-input-${idx}`}
+                                          />
+                                        </div>
+                                      </div>
+                                    )}
 
                                     {/* Carousel Cards Config */}
                                     {carouselComp && (

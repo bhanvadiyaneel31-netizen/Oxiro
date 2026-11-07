@@ -152,7 +152,7 @@ const FollowUpSchema = new Schema<IFollowUp>(
     idempotencyKey: {
       type: String,
       trim: true,
-      default: null,
+      default: undefined,
     },
     metadata: {
       type: Schema.Types.Mixed,
@@ -171,7 +171,227 @@ FollowUpSchema.index({ tenantId: 1, contactId: 1, createdAt: -1 });
 FollowUpSchema.index({ tenantId: 1, assignedAgentId: 1, status: 1 });
 FollowUpSchema.index({ tenantId: 1, campaignId: 1 });
 FollowUpSchema.index({ tenantId: 1, responseId: 1 });
-FollowUpSchema.index({ tenantId: 1, idempotencyKey: 1 }, { unique: true, sparse: true });
+FollowUpSchema.index(
+  { tenantId: 1, idempotencyKey: 1 },
+  {
+    unique: true,
+    name: 'tenantId_1_idempotencyKey_1',
+    partialFilterExpression: { idempotencyKey: { $type: 'string' } },
+  }
+);
+
+export class FollowUpIndexMigrationError extends Error {
+  public code: string;
+  public cause?: any;
+
+  constructor(message: string, code: string, cause?: any) {
+    super(message);
+    this.name = 'FollowUpIndexMigrationError';
+    this.code = code;
+    this.cause = cause;
+  }
+}
+
+export function matchesExactFollowUpIndexKey(
+  actualKey: Record<string, any> | undefined,
+  expectedKey: Record<string, number>
+): boolean {
+  if (!actualKey || typeof actualKey !== 'object') return false;
+  const actualEntries = Object.entries(actualKey);
+  const expectedEntries = Object.entries(expectedKey);
+
+  if (actualEntries.length !== expectedEntries.length) return false;
+
+  for (let i = 0; i < expectedEntries.length; i++) {
+    const [expectedField, expectedDir] = expectedEntries[i];
+    const [actualField, actualDir] = actualEntries[i];
+    if (actualField !== expectedField || actualDir !== expectedDir) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function isLegacyFollowUpIdempotencyIndex(idx: any): boolean {
+  if (!matchesExactFollowUpIndexKey(idx?.key, { tenantId: 1, idempotencyKey: 1 })) {
+    return false;
+  }
+  if (idx?.unique !== true) return false;
+  if (idx?.sparse === true) return true;
+  const pFilter = idx?.partialFilterExpression;
+  if (!pFilter || typeof pFilter !== 'object') return true;
+  if (pFilter?.idempotencyKey?.$type !== 'string') return true;
+  return false;
+}
+
+export function isValidFollowUpIdempotencyIndex(idx: any): boolean {
+  if (!matchesExactFollowUpIndexKey(idx?.key, { tenantId: 1, idempotencyKey: 1 })) {
+    return false;
+  }
+  if (idx?.unique !== true) return false;
+  if (idx?.sparse === true) return false;
+  const pFilter = idx?.partialFilterExpression;
+  if (!pFilter || typeof pFilter !== 'object') return false;
+  return pFilter?.idempotencyKey?.$type === 'string';
+}
+
+export interface DuplicateFollowUpConflict {
+  tenantId: string;
+  idempotencyKey: string;
+  count: number;
+  followUpIds: string[];
+}
+
+export async function checkFollowUpIndexConflicts(
+  connection?: mongoose.Connection
+): Promise<DuplicateFollowUpConflict[]> {
+  const conn = connection || mongoose.connection;
+  const collection = conn.collection('followups');
+
+  try {
+    const duplicates = await collection
+      .aggregate([
+        { $match: { idempotencyKey: { $type: 'string' } } },
+        {
+          $group: {
+            _id: { tenantId: '$tenantId', idempotencyKey: '$idempotencyKey' },
+            count: { $sum: 1 },
+            ids: { $push: '$_id' },
+          },
+        },
+        { $match: { count: { $gt: 1 } } },
+      ])
+      .toArray();
+
+    return duplicates.map((dup) => ({
+      tenantId: dup._id.tenantId ? String(dup._id.tenantId) : 'UNKNOWN_OR_MISSING',
+      idempotencyKey: dup._id.idempotencyKey ? String(dup._id.idempotencyKey) : 'UNKNOWN_OR_MISSING',
+      count: dup.count,
+      followUpIds: (dup.ids || []).map((id: any) => String(id)),
+    }));
+  } catch (err: any) {
+    if (err.code === 26 || err.codeName === 'NamespaceNotFound' || err.message?.includes('ns not found')) {
+      return [];
+    }
+    throw new FollowUpIndexMigrationError(
+      `Failed to check follow-up index conflicts: ${err.message}`,
+      'CONFLICT_CHECK_FAILED',
+      err
+    );
+  }
+}
+
+export async function auditFollowUpIndexes(connection?: mongoose.Connection) {
+  const conn = connection || mongoose.connection;
+  const collection = conn.collection('followups');
+  let indexes: any[] = [];
+  try {
+    indexes = await collection.indexes();
+  } catch (err: any) {
+    if (err.code === 26 || err.codeName === 'NamespaceNotFound' || err.message?.includes('ns not found')) {
+      return {
+        indexes: [],
+        legacyIndexes: [],
+        hasValidIndex: false,
+        requiresMigration: false,
+      };
+    }
+    throw err;
+  }
+
+  const legacyIndexes = indexes.filter(isLegacyFollowUpIdempotencyIndex);
+  const hasValidIndex = indexes.some(isValidFollowUpIdempotencyIndex);
+
+  return {
+    indexes,
+    legacyIndexes,
+    hasValidIndex,
+    requiresMigration: legacyIndexes.length > 0 || !hasValidIndex,
+  };
+}
+
+export async function applyFollowUpIndexMigration(connection?: mongoose.Connection) {
+  const conn = connection || mongoose.connection;
+  const collection = conn.collection('followups');
+
+  // 1. Conflict check (fail-closed, zero document loss)
+  const conflicts = await checkFollowUpIndexConflicts(conn);
+  if (conflicts.length > 0) {
+    throw new FollowUpIndexMigrationError(
+      `Cannot apply index migration: duplicate non-null idempotencyKey values detected on ${conflicts.length} group(s).`,
+      'DUPLICATE_CONFLICTS_EXIST',
+      conflicts
+    );
+  }
+
+  // 2. Audit existing indexes
+  let indexes: any[] = [];
+  try {
+    indexes = await collection.indexes();
+  } catch (err: any) {
+    if (err.code === 26 || err.codeName === 'NamespaceNotFound') {
+      await conn.createCollection('followups');
+      indexes = await collection.indexes();
+    } else {
+      throw err;
+    }
+  }
+
+  // 3. Drop legacy index(es)
+  for (const idx of indexes) {
+    if (isLegacyFollowUpIdempotencyIndex(idx)) {
+      await collection.dropIndex(idx.name);
+    }
+  }
+
+  // 4. Ensure valid partial unique index is created
+  const postDropIndexes = await collection.indexes();
+  const alreadyValid = postDropIndexes.some(isValidFollowUpIdempotencyIndex);
+  if (!alreadyValid) {
+    await collection.createIndex(
+      { tenantId: 1, idempotencyKey: 1 },
+      {
+        unique: true,
+        name: 'tenantId_1_idempotencyKey_1',
+        partialFilterExpression: { idempotencyKey: { $type: 'string' } },
+      }
+    );
+  }
+
+  // 5. Final validation
+  const finalIndexes = await collection.indexes();
+  const validExists = finalIndexes.some(isValidFollowUpIdempotencyIndex);
+  const legacyRemaining = finalIndexes.filter(isLegacyFollowUpIdempotencyIndex);
+
+  if (!validExists || legacyRemaining.length > 0) {
+    throw new FollowUpIndexMigrationError(
+      'FollowUp index migration finished in an invalid state.',
+      'MIGRATION_VALIDATION_FAILED',
+      { finalIndexes }
+    );
+  }
+
+  return { success: true, indexes: finalIndexes };
+}
+
+export async function validateFollowUpIndexes(connection?: mongoose.Connection) {
+  const audit = await auditFollowUpIndexes(connection);
+  if (audit.legacyIndexes.length > 0) {
+    throw new FollowUpIndexMigrationError(
+      'Legacy sparse index detected on followups collection. Run migration to replace it with partial unique index.',
+      'MIGRATION_REQUIRED',
+      audit
+    );
+  }
+  if (!audit.hasValidIndex && audit.indexes.length > 1) {
+    throw new FollowUpIndexMigrationError(
+      'Missing required partial unique index tenantId_1_idempotencyKey_1 on followups collection.',
+      'INDEX_MISSING',
+      audit
+    );
+  }
+  return audit;
+}
 
 export const FollowUp =
   mongoose.models.FollowUp || mongoose.model<IFollowUp>('FollowUp', FollowUpSchema);

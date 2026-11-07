@@ -98,15 +98,147 @@ export function isRedisConnected(): boolean {
   return isConnected && redisClient?.status === 'ready';
 }
 
-export async function closeRedis(): Promise<void> {
+export function getRedisStatus(): {
+  connected: boolean;
+  status: string;
+  host: string;
+  port: number;
+} {
+  const host = process.env.REDIS_HOST || '127.0.0.1';
+  const port = process.env.REDIS_PORT ? parseInt(process.env.REDIS_PORT, 10) : 6379;
+  return {
+    connected: isRedisConnected(),
+    status: redisClient ? redisClient.status : 'disconnected',
+    host,
+    port,
+  };
+}
+
+/**
+ * Ensures that the centralized Redis client is connected and ready to accept commands.
+ * Resolves when the 'ready' event is received or if the client is already ready.
+ * Rejects if a connection error occurs before ready, or if the connection times out.
+ */
+export async function ensureRedisReady(timeoutMs: number = 3000): Promise<Redis> {
+  const client = getRedisClient();
+  if (client.status === 'ready') {
+    return client;
+  }
+  if (client.status === 'end') {
+    throw new Error('Redis connection is ended/unreachable');
+  }
+
+  return new Promise<Redis>((resolve, reject) => {
+    let timer: NodeJS.Timeout | null = null;
+
+    const onReady = () => {
+      cleanup();
+      resolve(client);
+    };
+
+    const onError = (err: Error) => {
+      cleanup();
+      reject(err);
+    };
+
+    const onClose = () => {
+      cleanup();
+      reject(new Error('Redis connection closed before becoming ready'));
+    };
+
+    const onTimeout = () => {
+      cleanup();
+      reject(new Error(`Redis readiness timed out after ${timeoutMs}ms (current status: ${client.status})`));
+    };
+
+    function cleanup() {
+      if (timer) clearTimeout(timer);
+      client.removeListener('ready', onReady);
+      client.removeListener('error', onError);
+      client.removeListener('close', onClose);
+    }
+
+    timer = setTimeout(onTimeout, timeoutMs);
+    client.once('ready', onReady);
+    client.once('error', onError);
+    client.once('close', onClose);
+  });
+}
+
+/**
+ * Awaits queue readiness with a strict bounded timeout.
+ * Attaches a noop catch handler to prevent unhandled promise rejections
+ * if the timeout triggers before the underlying connection settles.
+ */
+export async function waitForQueueReady(
+  queue: { name: string; waitUntilReady: () => Promise<any> },
+  timeoutMs: number = 3000
+): Promise<void> {
+  let timer: NodeJS.Timeout | null = null;
+  const readyPromise = queue.waitUntilReady();
+  // Prevent unhandled rejection if timeout rejects first
+  readyPromise.catch(() => {});
+
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`BullMQ Queue "${queue.name}" readiness timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+  });
+
+  try {
+    await Promise.race([readyPromise, timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * Concurrently verifies readiness for the core Redis client and all BullMQ queues
+ * with a bounded timeout, guaranteeing all promises settle or reject cleanly
+ * without leaving pending background connection attempts or hanging startup.
+ */
+export async function ensureAllRedisResourcesReady(
+  queues: { name: string; waitUntilReady: () => Promise<any> }[],
+  timeoutMs: number = 3000
+): Promise<void> {
+  await Promise.all([
+    ensureRedisReady(timeoutMs),
+    ...queues.map((q) => waitForQueueReady(q, timeoutMs)),
+  ]);
+}
+
+export async function closeRedis(timeoutMs: number = 1500): Promise<void> {
   if (redisClient) {
+    const client = redisClient;
+    redisClient = null;
+    isConnected = false;
     try {
-      await redisClient.quit();
+      let timer: NodeJS.Timeout | null = null;
+      const timeoutPromise = new Promise<void>((resolve) => {
+        timer = setTimeout(() => {
+          logger.warn(`⚠️ [REDIS] Redis quit timed out after ${timeoutMs}ms, forcing disconnect`);
+          try {
+            client.disconnect();
+          } catch {
+            // ignore
+          }
+          resolve();
+        }, timeoutMs);
+      });
+
+      const quitPromise = client.quit().then(() => {
+        if (timer) clearTimeout(timer);
+      }).catch(() => {
+        client.disconnect();
+      });
+
+      await Promise.race([quitPromise, timeoutPromise]);
     } catch {
-      redisClient.disconnect();
-    } finally {
-      redisClient = null;
-      isConnected = false;
+      try {
+        client.disconnect();
+      } catch {
+        // ignore
+      }
     }
   }
 }

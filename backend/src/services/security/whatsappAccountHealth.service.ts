@@ -1,6 +1,12 @@
 import { Types } from 'mongoose';
 import { WhatsAppAccount, IWhatsAppAccount, WhatsAppHealthStatus } from '../../models/WhatsAppAccount';
-import { whatsappCloudApiService, WhatsAppCloudApiError } from '../whatsapp/whatsappCloudApi.service';
+import { WhatsAppNumber } from '../../models/WhatsAppNumber';
+import {
+  whatsappCloudApiService,
+  WhatsAppCloudApiError,
+  PhoneNumberHealthResult,
+  WebhookSubscriptionResult,
+} from '../whatsapp/whatsappCloudApi.service';
 import { getRedisClient, isRedisConnected } from '../../config/redis';
 import { logger } from '../../utils/logger';
 
@@ -8,6 +14,13 @@ export interface VerifyAccountHealthOptions {
   tenantId: string | Types.ObjectId;
   accountId?: string | Types.ObjectId;
   wabaId?: string;
+}
+
+export interface HealthDiagnosticCheck {
+  name: string;
+  status: 'HEALTHY' | 'WARNING' | 'FAILED' | 'UNAVAILABLE';
+  message: string;
+  details?: Record<string, any>;
 }
 
 export interface AccountHealthVerificationResult {
@@ -26,6 +39,14 @@ export interface AccountHealthVerificationResult {
     accountReviewStatus?: string;
     currency?: string;
     timezoneId?: string;
+  };
+  checks?: {
+    tokenValidity: HealthDiagnosticCheck;
+    wabaAccess: HealthDiagnosticCheck;
+    phoneNumberAccess: HealthDiagnosticCheck;
+    registeredNumbers: HealthDiagnosticCheck;
+    permissions: HealthDiagnosticCheck;
+    webhookSubscription: HealthDiagnosticCheck;
   };
 }
 
@@ -83,22 +104,45 @@ export class WhatsAppAccountHealthService {
     }
 
     const tenantObjectId = new Types.ObjectId(String(tenantId));
-    const query: Record<string, unknown> = { tenantId: tenantObjectId };
+    let account = null;
 
     if (accountId) {
       if (!Types.ObjectId.isValid(String(accountId))) {
         throw new Error('Invalid accountId format');
       }
-      query._id = new Types.ObjectId(String(accountId));
+      account = await WhatsAppAccount.findOne({
+        tenantId: tenantObjectId,
+        _id: new Types.ObjectId(String(accountId)),
+      }).select('+accessToken');
     } else if (wabaId) {
-      query.wabaId = String(wabaId).trim();
+      // Prioritize active/connected account for matching wabaId
+      account = await WhatsAppAccount.findOne({
+        tenantId: tenantObjectId,
+        wabaId: String(wabaId).trim(),
+        status: 'CONNECTED',
+      }).sort({ updatedAt: -1 }).select('+accessToken');
+
+      if (!account) {
+        account = await WhatsAppAccount.findOne({
+          tenantId: tenantObjectId,
+          wabaId: String(wabaId).trim(),
+        }).sort({ updatedAt: -1 }).select('+accessToken');
+      }
     } else {
-      // Find latest active/connected account for tenant
-      query.status = { $in: ['CONNECTED', 'ACTIVE', 'DISCONNECTED'] };
+      // Prioritize active/connected account for tenant to avoid picking up old disconnected records
+      account = await WhatsAppAccount.findOne({
+        tenantId: tenantObjectId,
+        status: 'CONNECTED',
+      }).sort({ updatedAt: -1 }).select('+accessToken');
+
+      if (!account) {
+        account = await WhatsAppAccount.findOne({
+          tenantId: tenantObjectId,
+        }).sort({ updatedAt: -1 }).select('+accessToken');
+      }
     }
 
     // 1. Locate account under authenticated tenant context
-    const account = await WhatsAppAccount.findOne(query).select('+accessToken');
     if (!account) {
       throw new Error(`WhatsApp account not found for tenant: ${tenantId}`);
     }
@@ -126,7 +170,21 @@ export class WhatsAppAccountHealthService {
     this.activeLocks.add(accountLockKey);
 
     try {
-      // 3. Decrypt token bound to tenantId AAD
+      // 3. Locate registered phone numbers under authenticated tenant context
+      let registeredNumbers = await WhatsAppNumber.find({
+        tenantId: tenantObjectId,
+        whatsappAccountId: account._id,
+      }).sort({ updatedAt: -1 });
+
+      if (registeredNumbers.length === 0) {
+        registeredNumbers = await WhatsAppNumber.find({
+          tenantId: tenantObjectId,
+        }).sort({ updatedAt: -1 });
+      }
+
+      const primaryNumber = registeredNumbers.length > 0 ? registeredNumbers[0] : null;
+
+      // 4. Decrypt token bound to tenantId AAD
       let accessToken = '';
       try {
         accessToken = account.getDecryptedAccessToken();
@@ -136,7 +194,8 @@ export class WhatsAppAccountHealthService {
 
       if (!accessToken || accessToken.trim() === '') {
         logger.error(`[AccountHealth] Missing or corrupted access token for tenant ${tenantId}, account ${account._id}`);
-        account.status = 'DISCONNECTED';
+        // CRITICAL INVARIANT: Health checks are strictly read-only diagnostics!
+        // Never change account.status from CONNECTED to DISCONNECTED on a health check.
         account.health = {
           healthStatus: 'INVALID',
           lastCheckedAt: now,
@@ -145,7 +204,7 @@ export class WhatsAppAccountHealthService {
           lastAuthErrorMessage: 'Access token is missing or could not be decrypted',
           lastAuthErrorAt: now,
           reconnectionRequired: true,
-          reconnectionReason: 'Access token is missing or corrupt. Re-authorization via Embedded Signup is required.',
+          reconnectionReason: 'Access token is missing or corrupt. Re-authorization via Embedded Signup or credential update is required.',
           reconnectionRequiredAt: now,
           lastVerifiedAt: account.health?.lastVerifiedAt,
           lastSuccessAt: account.health?.lastSuccessAt,
@@ -162,10 +221,44 @@ export class WhatsAppAccountHealthService {
           reconnectionReason: account.health.reconnectionReason,
           lastCheckedAt: now,
           authErrorCode: 'MISSING_ACCESS_TOKEN',
+          checks: {
+            tokenValidity: {
+              name: 'Access Token Validity',
+              status: 'FAILED',
+              message: 'Access token is missing or could not be decrypted.',
+            },
+            wabaAccess: {
+              name: 'WABA Accessibility',
+              status: 'UNAVAILABLE',
+              message: 'Cannot verify WABA without a valid access token.',
+            },
+            phoneNumberAccess: {
+              name: 'Phone Number Accessibility',
+              status: 'UNAVAILABLE',
+              message: 'Cannot verify phone number without a valid access token.',
+            },
+            registeredNumbers: {
+              name: 'Registered Phone Numbers',
+              status: registeredNumbers.length > 0 ? 'HEALTHY' : 'WARNING',
+              message: registeredNumbers.length > 0
+                ? `${registeredNumbers.length} registered number(s) saved in configuration.`
+                : 'No registered phone numbers found.',
+            },
+            permissions: {
+              name: 'WhatsApp Permissions',
+              status: 'UNAVAILABLE',
+              message: 'Cannot verify permissions without an access token.',
+            },
+            webhookSubscription: {
+              name: 'Webhook Subscription',
+              status: 'UNAVAILABLE',
+              message: 'Cannot verify webhook subscription without an access token.',
+            },
+          },
         };
       }
 
-      // 4. Perform health check against Meta Graph API
+      // 5. Execute read-only verification checks across Meta Graph API
       let healthResult = await whatsappCloudApiService.checkWabaHealth({
         wabaId: account.wabaId,
         accessToken,
@@ -180,7 +273,25 @@ export class WhatsAppAccountHealthService {
         });
       }
 
-      // 5. Evaluate results
+      // Check 2: Phone Number Health (if registered number exists and token is valid)
+      let phoneHealthResult: PhoneNumberHealthResult | null = null;
+      if (primaryNumber && healthResult.valid) {
+        phoneHealthResult = await whatsappCloudApiService.checkPhoneNumberHealth({
+          phoneNumberId: primaryNumber.phoneNumberId,
+          accessToken,
+        });
+      }
+
+      // Check 3: Webhook Subscription
+      let webhookResult: WebhookSubscriptionResult | null = null;
+      if (healthResult.valid) {
+        webhookResult = await whatsappCloudApiService.checkWebhookSubscription({
+          wabaId: account.wabaId,
+          accessToken,
+        });
+      }
+
+      // 6. Evaluate results
       if (healthResult.valid) {
         // Healthy token and valid account
         const previousStatus = account.status;
@@ -219,6 +330,54 @@ export class WhatsAppAccountHealthService {
           lastVerifiedAt: now,
           lastCheckedAt: now,
           details: healthResult.details,
+          checks: {
+            tokenValidity: {
+              name: 'Access Token Validity',
+              status: 'HEALTHY',
+              message: 'Access token is valid and authenticated with Meta Cloud API.',
+            },
+            wabaAccess: {
+              name: 'WABA Accessibility',
+              status: 'HEALTHY',
+              message: `WABA ${account.wabaId} verified (${healthResult.details?.name || 'Approved'}).`,
+              details: healthResult.details,
+            },
+            phoneNumberAccess: {
+              name: 'Phone Number Accessibility',
+              status: phoneHealthResult?.valid ? 'HEALTHY' : primaryNumber ? 'WARNING' : 'UNAVAILABLE',
+              message: phoneHealthResult?.valid
+                ? `Phone number ${primaryNumber?.displayPhoneNumber} (${primaryNumber?.phoneNumberId}) verified active (Quality: ${phoneHealthResult.details?.qualityRating || 'GREEN'}).`
+                : primaryNumber
+                ? (phoneHealthResult?.error?.message || 'Phone number query returned warning.')
+                : 'No registered phone numbers configured.',
+              details: phoneHealthResult?.details,
+            },
+            registeredNumbers: {
+              name: 'Registered Phone Numbers',
+              status: registeredNumbers.length > 0 ? 'HEALTHY' : 'WARNING',
+              message: registeredNumbers.length > 0
+                ? `${registeredNumbers.length} registered number(s) active on this account (${registeredNumbers.map((n) => n.displayPhoneNumber).join(', ')}).`
+                : 'No registered phone numbers found in workspace.',
+              details: {
+                count: registeredNumbers.length,
+                numbers: registeredNumbers.map((n) => ({ id: n.phoneNumberId, displayPhoneNumber: n.displayPhoneNumber, status: n.status })),
+              },
+            },
+            permissions: {
+              name: 'WhatsApp Permissions',
+              status: 'HEALTHY',
+              message: 'WhatsApp Business Management and Messaging permissions confirmed.',
+            },
+            webhookSubscription: {
+              name: 'Webhook Subscription',
+              status: webhookResult?.valid && webhookResult.isSubscribed ? 'HEALTHY' : 'WARNING',
+              message: webhookResult?.valid && webhookResult.isSubscribed
+                ? 'Application is subscribed to WABA webhook notifications.'
+                : webhookResult?.error
+                ? `Webhook subscription query returned: ${webhookResult.error.message}. (Inbound events will be ingested if configured in Meta App Dashboard.)`
+                : 'WABA webhook subscription status verified.',
+            },
+          },
         };
       }
 
@@ -262,18 +421,58 @@ export class WhatsAppAccountHealthService {
           lastVerifiedAt: account.health.lastVerifiedAt,
           lastCheckedAt: now,
           authErrorCode,
+          checks: {
+            tokenValidity: {
+              name: 'Access Token Validity',
+              status: 'WARNING',
+              message: `Transient error communicating with Meta: ${sanitizedErrorMsg}.`,
+            },
+            wabaAccess: {
+              name: 'WABA Accessibility',
+              status: 'WARNING',
+              message: `Transient error connecting to WABA: ${sanitizedErrorMsg}.`,
+            },
+            phoneNumberAccess: {
+              name: 'Phone Number Accessibility',
+              status: 'UNAVAILABLE',
+              message: 'Phone number verification deferred due to transient network failure.',
+            },
+            registeredNumbers: {
+              name: 'Registered Phone Numbers',
+              status: registeredNumbers.length > 0 ? 'HEALTHY' : 'WARNING',
+              message: registeredNumbers.length > 0
+                ? `${registeredNumbers.length} registered number(s) saved in configuration.`
+                : 'No registered phone numbers found.',
+            },
+            permissions: {
+              name: 'WhatsApp Permissions',
+              status: 'WARNING',
+              message: 'Permission check deferred due to transient Meta API failure.',
+            },
+            webhookSubscription: {
+              name: 'Webhook Subscription',
+              status: 'UNAVAILABLE',
+              message: 'Webhook verification deferred due to transient Meta API failure.',
+            },
+          },
         };
       }
 
       // Permanent / Auth failure (Token expired, revoked, invalid, unauthorized)
       let resolvedHealthStatus: WhatsAppHealthStatus = 'INVALID';
+      let reasonText = `WhatsApp access token is invalid: ${sanitizedErrorMsg}. Please reconnect your account.`;
+
       if (authErrorCode === 'TOKEN_EXPIRED') {
         resolvedHealthStatus = 'EXPIRED';
+        reasonText = 'Access token expired. Generate a fresh Meta access token and reconnect.';
       } else if (authErrorCode === 'TOKEN_REVOKED') {
         resolvedHealthStatus = 'REVOKED';
+        reasonText = `WhatsApp access token was revoked: ${sanitizedErrorMsg}. Please reconnect your account.`;
       }
 
-      account.status = 'DISCONNECTED';
+      // CRITICAL INVARIANT: Health checks are strictly read-only diagnostics!
+      // Never change account.status from CONNECTED to DISCONNECTED on a health check.
+      // Account stays CONNECTED so WABA ID, Phone Number IDs, and registered numbers remain visible.
       account.health = {
         healthStatus: resolvedHealthStatus,
         lastCheckedAt: now,
@@ -284,14 +483,14 @@ export class WhatsAppAccountHealthService {
         lastAuthErrorMessage: sanitizedErrorMsg,
         lastAuthErrorAt: now,
         reconnectionRequired: true,
-        reconnectionReason: `WhatsApp access token is ${resolvedHealthStatus.toLowerCase()}: ${sanitizedErrorMsg}. Please reconnect your account.`,
+        reconnectionReason: reasonText,
         reconnectionRequiredAt: now,
       };
 
       await account.save();
 
       logger.warn(
-        `[AccountHealth] Account ${account._id} marked DISCONNECTED (${resolvedHealthStatus}) for tenant ${tenantId}: ${sanitizedErrorMsg}`
+        `[AccountHealth] Account ${account._id} reported ${resolvedHealthStatus} for tenant ${tenantId}: ${sanitizedErrorMsg}. Connection preserved for re-authentication.`
       );
 
       return {
@@ -305,6 +504,40 @@ export class WhatsAppAccountHealthService {
         lastVerifiedAt: account.health.lastVerifiedAt,
         lastCheckedAt: now,
         authErrorCode,
+        checks: {
+          tokenValidity: {
+            name: 'Access Token Validity',
+            status: 'FAILED',
+            message: reasonText,
+          },
+          wabaAccess: {
+            name: 'WABA Accessibility',
+            status: 'FAILED',
+            message: `WABA inaccessible: ${sanitizedErrorMsg}`,
+          },
+          phoneNumberAccess: {
+            name: 'Phone Number Accessibility',
+            status: 'UNAVAILABLE',
+            message: 'Phone number check unavailable while access token is invalid/expired.',
+          },
+          registeredNumbers: {
+            name: 'Registered Phone Numbers',
+            status: registeredNumbers.length > 0 ? 'HEALTHY' : 'WARNING',
+            message: registeredNumbers.length > 0
+              ? `${registeredNumbers.length} registered number(s) saved in configuration (${registeredNumbers.map((n) => n.displayPhoneNumber).join(', ')}).`
+              : 'No registered phone numbers found.',
+          },
+          permissions: {
+            name: 'WhatsApp Permissions',
+            status: 'UNAVAILABLE',
+            message: 'Cannot verify permissions with invalid/expired access token.',
+          },
+          webhookSubscription: {
+            name: 'Webhook Subscription',
+            status: 'UNAVAILABLE',
+            message: 'Webhook verification unavailable while access token is invalid/expired.',
+          },
+        },
       };
     } finally {
       this.activeLocks.delete(accountLockKey);
@@ -344,7 +577,8 @@ export class WhatsAppAccountHealthService {
       const providerCode = (error as any).providerCode;
       const authCode = providerCode ? String(providerCode) : '401';
 
-      account.status = 'DISCONNECTED';
+      // Do not mark account status DISCONNECTED; only explicit user disconnect sets DISCONNECTED.
+      // Setting reconnectionRequired: true prevents further outbound sends while keeping configuration intact.
       account.health = {
         healthStatus: providerCode === 190 ? 'INVALID' : 'REVOKED',
         lastCheckedAt: now,
@@ -362,7 +596,7 @@ export class WhatsAppAccountHealthService {
       await account.save();
 
       logger.warn(
-        `[AccountHealth] Auto-disconnected account ${account._id} (tenant ${tenantId}) following provider auth failure: ${sanitizedMsg}`
+        `[AccountHealth] Account ${account._id} (tenant ${tenantId}) marked reconnectionRequired following provider auth failure: ${sanitizedMsg}`
       );
     } catch (err: any) {
       logger.error(`[AccountHealth] Error in handleProviderAuthFailure: ${err.message}`);

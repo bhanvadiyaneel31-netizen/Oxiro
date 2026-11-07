@@ -7,6 +7,7 @@ import { cannedResponseService } from '../services/inbox/cannedResponse.service'
 import { inboxEventsService } from '../services/inbox/inboxEvents.service';
 import fs from 'fs';
 import { Agent, AgentRole, AgentStatus } from '../models/Agent';
+import { User } from '../models/User';
 import { logger } from '../utils/logger';
 
 /**
@@ -652,6 +653,82 @@ export const listAgents = async (req: Request, res: Response): Promise<void> => 
     const tenantId = extractTenantId(req);
     const agents = await Agent.find({ tenantId }).sort({ displayName: 1 });
     res.status(200).json({ success: true, agents });
+  } catch (err: any) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+};
+
+/**
+ * GET /api/inbox/agents/me
+ * Retrieves the active agent profile for the authenticated user, or indicates if activation is available.
+ */
+export const getMyAgentProfile = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const tenantId = extractTenantId(req);
+    const user = (req as any).user;
+    if (!user || !user.id) {
+      res.status(401).json({ success: false, error: 'Unauthorized: verified user context not found' });
+      return;
+    }
+
+    const agent = await assignmentService.resolveAgentForUser(tenantId, user.id, user.email);
+    res.status(200).json({
+      success: true,
+      agent,
+      canActivate: !agent && ['ADMIN', 'AGENT'].includes(user.role),
+    });
+  } catch (err: any) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+};
+
+/**
+ * POST /api/inbox/agents/me/activate
+ * Explicit, authorized activation/repair of an agent profile for the authenticated workspace user.
+ * Guarantees idempotency and strict tenant isolation.
+ */
+export const activateMyAgentProfile = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const tenantId = extractTenantId(req);
+    const user = (req as any).user;
+    if (!user || !user.id) {
+      res.status(401).json({ success: false, error: 'Unauthorized: verified user context not found' });
+      return;
+    }
+
+    if (!['ADMIN', 'AGENT'].includes(user.role)) {
+      res.status(403).json({
+        success: false,
+        error: 'Forbidden: Current user role cannot be activated as an agent',
+      });
+      return;
+    }
+
+    // Verify user is an active member in this tenant
+    const activeUser = await User.findOne({
+      _id: new Types.ObjectId(String(user.id)),
+      tenantId: new Types.ObjectId(String(tenantId)),
+      status: 'ACTIVE',
+    });
+
+    if (!activeUser) {
+      res.status(403).json({
+        success: false,
+        error: 'Forbidden: No active workspace membership found for this user and tenant',
+      });
+      return;
+    }
+
+    const agent = await assignmentService.ensureAgentProfileForUser({
+      tenantId,
+      userId: activeUser._id,
+      displayName: activeUser.displayName,
+      email: activeUser.email,
+      role: activeUser.role,
+      status: 'ACTIVE',
+    });
+
+    res.status(200).json({ success: true, agent });
   } catch (err: any) {
     res.status(400).json({ success: false, error: err.message });
   }

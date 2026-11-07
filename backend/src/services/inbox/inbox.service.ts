@@ -4,7 +4,7 @@ import { Message, IMessage } from '../../models/Message';
 import { Contact, ContactStage } from '../../models/Contact';
 import { WhatsAppNumber } from '../../models/WhatsAppNumber';
 import { WhatsAppAccount } from '../../models/WhatsAppAccount';
-import { Template } from '../../models/Template';
+import { Template, deriveTemplateDefaults } from '../../models/Template';
 import { Agent } from '../../models/Agent';
 import { FollowUp } from '../../models/FollowUp';
 import { Campaign } from '../../models/Campaign';
@@ -30,6 +30,8 @@ import { logger } from '../../utils/logger';
 export interface EligibleTemplatesResult {
   isWindowOpen: boolean;
   windowUntil: Date | null;
+  serviceWindowExpiresAt?: Date | null;
+  lastInboundMessageAt?: Date | null;
   canSendFreeForm: boolean;
   optedOut: boolean;
   contact: {
@@ -93,6 +95,47 @@ export interface SendHumanMessageDto {
   templateName?: string;
   language?: string;
   parameters?: string[];
+  headerImage?: {
+    mediaUrl?: string;
+    mediaId?: string;
+    link?: string;
+    id?: string;
+  };
+  headerVideo?: {
+    mediaUrl?: string;
+    mediaId?: string;
+    link?: string;
+    id?: string;
+  };
+  headerDocument?: {
+    mediaUrl?: string;
+    mediaId?: string;
+    link?: string;
+    id?: string;
+    filename?: string;
+  };
+  headerMedia?: {
+    type?: 'IMAGE' | 'VIDEO' | 'DOCUMENT' | string;
+    mediaUrl?: string;
+    mediaId?: string;
+    id?: string;
+    filename?: string;
+  };
+  carouselCards?: Array<{
+    cardIndex: number;
+    headerImage: {
+      mediaUrl?: string;
+      mediaId?: string;
+      link?: string;
+      id?: string;
+    };
+  }>;
+  couponCode?: string;
+  offerHours?: number;
+  limitedTimeOffer?: {
+    expirationHours?: number;
+    expirationTimeMs?: number;
+  };
   idempotencyKey?: string;
   replyToMessageId?: string;
 }
@@ -228,11 +271,17 @@ export class InboxService {
       if (!filter.currentUserId || !Types.ObjectId.isValid(filter.currentUserId)) {
         return { conversations: [], nextCursor: null, hasMore: false };
       }
-      const agent = await Agent.findOne({
+      let agent = await Agent.findOne({
         tenantId: tenantObjectId,
-        userId: new Types.ObjectId(String(filter.currentUserId)),
         status: 'ACTIVE',
+        $or: [
+          { userId: new Types.ObjectId(String(filter.currentUserId)) },
+          { userId: String(filter.currentUserId) },
+        ],
       });
+      if (!agent) {
+        agent = await assignmentService.resolveAgentForUser(tenantObjectId, filter.currentUserId);
+      }
       if (!agent) {
         return { conversations: [], nextCursor: null, hasMore: false };
       }
@@ -762,6 +811,53 @@ export class InboxService {
 
     const messageType = dto.type || 'TEXT';
     if (messageType === 'TEMPLATE') {
+      // Find template authoritatively to verify supported components
+      const templateQuery: Record<string, any> = { tenantId: tenantObjectId };
+      if (dto.templateId && Types.ObjectId.isValid(String(dto.templateId))) {
+        templateQuery._id = new Types.ObjectId(String(dto.templateId));
+      } else if (dto.templateName) {
+        templateQuery.name = dto.templateName;
+        if (dto.language) {
+          templateQuery.language = dto.language;
+        }
+      }
+      const template = await Template.findOne(templateQuery);
+
+      const headerComp = (template?.components || []).find((c: any) => c.type === 'HEADER');
+      const headerFormat = String(headerComp?.format || '').toUpperCase();
+      const hasLto = (template?.components || []).some((c: any) => c.type === 'LIMITED_TIME_OFFER');
+      const hasCarousel = (template?.components || []).some((c: any) => c.type === 'CAROUSEL');
+      const buttonsComp = (template?.components || []).find((c: any) => c.type === 'BUTTONS');
+      const hasCopyCode = Array.isArray(buttonsComp?.buttons) && buttonsComp.buttons.some((b: any) => String(b.type || '').toUpperCase() === 'COPY_CODE');
+
+      let resolvedHeaderImage = headerFormat === 'IMAGE' ? dto.headerImage : undefined;
+      let resolvedHeaderVideo = headerFormat === 'VIDEO' ? dto.headerVideo : undefined;
+      let resolvedHeaderDocument = headerFormat === 'DOCUMENT' ? dto.headerDocument : undefined;
+
+      if (dto.headerMedia) {
+        const mediaKind = (dto.headerMedia.type || '').toUpperCase();
+        const mUrl = dto.headerMedia.mediaUrl;
+        const mId = dto.headerMedia.mediaId || dto.headerMedia.id;
+        if (mediaKind === 'IMAGE' && headerFormat === 'IMAGE' && !resolvedHeaderImage) {
+          resolvedHeaderImage = { mediaUrl: mUrl, mediaId: mId, link: mUrl, id: mId };
+        } else if (mediaKind === 'VIDEO' && headerFormat === 'VIDEO' && !resolvedHeaderVideo) {
+          resolvedHeaderVideo = { mediaUrl: mUrl, mediaId: mId, link: mUrl, id: mId };
+        } else if (mediaKind === 'DOCUMENT' && headerFormat === 'DOCUMENT' && !resolvedHeaderDocument) {
+          resolvedHeaderDocument = { mediaUrl: mUrl, mediaId: mId, link: mUrl, id: mId, filename: dto.headerMedia.filename };
+        }
+      }
+
+      let resolvedLimitedOffer: { expirationTimeMs: number } | undefined = undefined;
+      if (hasLto) {
+        if (dto.limitedTimeOffer && typeof dto.limitedTimeOffer.expirationTimeMs === 'number') {
+          resolvedLimitedOffer = { expirationTimeMs: dto.limitedTimeOffer.expirationTimeMs };
+        } else if (dto.offerHours) {
+          resolvedLimitedOffer = {
+            expirationTimeMs: Date.now() + dto.offerHours * 3600 * 1000,
+          };
+        }
+      }
+
       sendResult = await whatsappOutboundService.sendTemplateMessage({
         tenantId: tenantObjectId,
         whatsappNumberId: conversation.whatsappNumberId,
@@ -770,6 +866,12 @@ export class InboxService {
         templateName: dto.templateName,
         language: dto.language,
         parameters: dto.parameters,
+        headerImage: resolvedHeaderImage,
+        headerVideo: resolvedHeaderVideo,
+        headerDocument: resolvedHeaderDocument,
+        carouselCards: hasCarousel ? dto.carouselCards : undefined,
+        couponCode: hasCopyCode ? dto.couponCode : undefined,
+        limitedTimeOffer: resolvedLimitedOffer,
         idempotencyKey: dto.idempotencyKey,
         source: 'HUMAN_AGENT',
         agentId: agentObjectId,
@@ -1153,20 +1255,37 @@ export class InboxService {
       .sort({ name: 1 })
       .lean();
 
-    const templates = templateDocs.map((t: any) => ({
-      _id: String(t._id),
-      name: t.name,
-      language: t.language,
-      category: t.category,
-      status: t.status,
-      variableCount: t.variableCount || 0,
-      components: t.components || [],
-      updatedAt: t.updatedAt,
-    }));
+    const templates = templateDocs.map((t: any) => {
+      let defaults = t.defaults;
+      if (!defaults || Object.keys(defaults).length === 0) {
+        defaults = deriveTemplateDefaults(t);
+      }
+      return {
+        _id: String(t._id),
+        name: t.name,
+        language: t.language,
+        category: t.category,
+        status: t.status,
+        variableCount: t.variableCount || 0,
+        components: t.components || [],
+        defaults,
+        mediaAssetId: t.mediaAssetId ? String(t.mediaAssetId) : undefined,
+        mediaAsset: t.mediaAsset,
+        updatedAt: t.updatedAt,
+      };
+    });
+
+    const lastInbound =
+      conversation?.lastInboundMessageAt ||
+      contact?.lastInboundMessageAt ||
+      contact?.lastInboundAt ||
+      null;
 
     return {
       isWindowOpen,
       windowUntil,
+      serviceWindowExpiresAt: windowUntil,
+      lastInboundMessageAt: lastInbound,
       canSendFreeForm,
       optedOut: isOptedOut,
       contact: contact
@@ -1333,6 +1452,7 @@ export class InboxService {
         conversationId: conversationObjectId,
         requestFingerprint,
         agentId: agentObjectId,
+        whatsappNumberId: conversation.whatsappNumberId,
       });
 
       if (claimResult.status === 'PAYLOAD_MISMATCH') {
@@ -1424,6 +1544,10 @@ export class InboxService {
 
       // 10. Upload media directly to Meta WhatsApp Cloud API (skip if already uploaded in prior attempt)
       let mediaId = claimResult && 'existingProviderMediaId' in claimResult ? claimResult.existingProviderMediaId : undefined;
+      let uploadCompletedAt: Date | undefined =
+        claimResult && 'ledger' in claimResult && (claimResult.ledger as any)?.mediaUploadedAt
+          ? (claimResult.ledger as any).mediaUploadedAt
+          : undefined;
       if (!mediaId) {
         const uploadResult = await whatsappCloudApiService.uploadMedia({
           phoneNumberId: whatsappNumber.phoneNumberId,
@@ -1434,6 +1558,7 @@ export class InboxService {
           mimeType: validation.normalizedMimeType,
         });
         mediaId = uploadResult.mediaId;
+        uploadCompletedAt = new Date();
 
         if (dto.idempotencyKey && claimResult && claimResult.status === 'CLAIMED') {
           await outboundIdempotencyService.recordMediaUploaded({
@@ -1441,6 +1566,9 @@ export class InboxService {
             idempotencyKey: dto.idempotencyKey,
             claimId: claimResult.claimId,
             providerMediaId: mediaId,
+            whatsappNumberId: conversation.whatsappNumberId,
+            mediaUploadedAt: uploadCompletedAt,
+            uploadProvenance: 'OXIRIO_OUTBOUND_UPLOAD',
           });
         }
       }
@@ -1466,6 +1594,8 @@ export class InboxService {
         whatsappNumberId: conversation.whatsappNumberId,
         to: contact.phone,
         mediaId,
+        uploadedAt: uploadCompletedAt,
+        uploadProvenance: 'OXIRIO_OUTBOUND_UPLOAD',
         caption: validation.caption,
         filename: validation.sanitizedFilename,
         idempotencyKey: dto.idempotencyKey,
@@ -1614,8 +1744,11 @@ export class InboxService {
       throw new Error('WhatsApp access token not available for media retrieval');
     }
 
-    // Handle mock outbound / test mode only AFTER verifying account credentials
-    if (process.env.WHATSAPP_MOCK_OUTBOUND === 'true' || (mediaId && mediaId.includes('mock'))) {
+    // Handle mock outbound / test mode only AFTER verifying account credentials, and strictly in test mode
+    if (
+      process.env.NODE_ENV === 'test' &&
+      (process.env.WHATSAPP_MOCK_OUTBOUND === 'true' || (mediaId && mediaId.includes('mock')))
+    ) {
       const contentType = media?.mimeType || 'image/jpeg';
       const mockBuffer = Buffer.from(`MOCK_MEDIA_STREAM_DATA_FOR_${message._id}`);
       return {

@@ -1,4 +1,16 @@
 {
+  "name": "oxiro-workspace",
+  "private": true,
+  "scripts": {
+    "dev": "npm --prefix backend run dev",
+    "dev:stable": "npm --prefix backend run dev:stable",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:backend:stable": "npm --prefix backend run dev:stable",
+    "dev:backend:watch": "npm --prefix backend run dev:watch",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build:backend": "npm --prefix backend run build",
+    "build:frontend": "npm --prefix frontend run build"
+  },
   "dependencies": {
     "mongoose": "^9.10.4"
   }

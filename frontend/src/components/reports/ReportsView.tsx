@@ -162,7 +162,7 @@ export const ReportsView: React.FC = () => {
             <span>Reports & Analytics</span>
           </h2>
           <p className="reports-subtitle">
-            Workspace: <strong>{tenant?.name || 'Default Workspace'}</strong> • Authoritative metrics calculated from MongoDB ledger
+            Authoritative metrics calculated from MongoDB ledger
           </p>
         </div>
 

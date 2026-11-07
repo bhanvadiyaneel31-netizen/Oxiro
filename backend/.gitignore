@@ -1,8 +1,14 @@
 # Dependencies
+node_modules
 node_modules/
+node_modules.nosync
+node_modules.nosync/
+*.nosync/
 
 # Production build output
 dist/
+coverage/
+tmp/
 
 # Environment files & secrets
 .env

@@ -145,10 +145,11 @@ test('▶ Phase 3C: WhatsApp Token Lifecycle and Account Health Management', asy
     assert.strictEqual(resExpired.authErrorCode, 'TOKEN_EXPIRED');
 
     const updatedExpired = await WhatsAppAccount.findById(accExpired._id).select('+accessToken');
-    assert.strictEqual(updatedExpired?.status, 'DISCONNECTED');
+    // CRITICAL: Health checks are strictly read-only diagnostics! Account status remains CONNECTED.
+    assert.strictEqual(updatedExpired?.status, 'CONNECTED');
     assert.strictEqual(updatedExpired?.health?.healthStatus, 'EXPIRED');
     assert.strictEqual(updatedExpired?.health?.reconnectionRequired, true);
-    assert.ok(updatedExpired?.health?.reconnectionReason?.includes('expired'));
+    assert.ok(updatedExpired?.health?.reconnectionReason?.includes('expired') || updatedExpired?.health?.reconnectionReason?.includes('Expired'));
     // Encrypted credential is preserved for diagnostic purposes
     assert.ok(updatedExpired?.accessToken);
     assert.strictEqual(credentialEncryptionService.isEncrypted(updatedExpired.accessToken), true);
@@ -182,7 +183,8 @@ test('▶ Phase 3C: WhatsApp Token Lifecycle and Account Health Management', asy
     assert.strictEqual(resRevoked.reconnectionRequired, true);
 
     const updatedRevoked = await WhatsAppAccount.findById(accRevoked._id);
-    assert.strictEqual(updatedRevoked?.status, 'DISCONNECTED');
+    // CRITICAL: Health checks are strictly read-only diagnostics! Account status remains CONNECTED.
+    assert.strictEqual(updatedRevoked?.status, 'CONNECTED');
     assert.strictEqual(updatedRevoked?.health?.healthStatus, 'REVOKED');
     assert.strictEqual(updatedRevoked?.health?.reconnectionRequired, true);
   });
@@ -645,5 +647,129 @@ test('▶ Phase 3C: WhatsApp Token Lifecycle and Account Health Management', asy
         return true;
       }
     );
+  });
+
+  // --------------------------------------------------------------------------
+  // Scenario 11: Account resolution prioritizes CONNECTED over older DISCONNECTED
+  // --------------------------------------------------------------------------
+  await suite.test('11. Account resolution prioritizes active CONNECTED account over older DISCONNECTED records', async () => {
+    // 1. Create older disconnected dummy seed account with no token
+    const oldDummyAcc = await WhatsAppAccount.create({
+      tenantId: tenantAId,
+      wabaId: `waba_old_seed_${Date.now()}`,
+      name: 'Old Seed Account',
+      status: 'DISCONNECTED',
+      health: {
+        healthStatus: 'INVALID',
+        reconnectionRequired: true,
+      },
+      updatedAt: new Date(Date.now() - 100000),
+    });
+
+    // 2. Create active connected account with valid token
+    const activeAcc = await WhatsAppAccount.create({
+      tenantId: tenantAId,
+      wabaId: `waba_active_target_${Date.now()}`,
+      name: 'Active Connected Store',
+      status: 'CONNECTED',
+      accessToken: 'valid_active_target_token',
+      health: {
+        healthStatus: 'HEALTHY',
+        reconnectionRequired: false,
+      },
+      updatedAt: new Date(Date.now() - 50000),
+    });
+
+    whatsappCloudApiService.setMockHealthHandler(async ({ wabaId }) => {
+      assert.strictEqual(wabaId, activeAcc.wabaId);
+      return {
+        valid: true,
+        details: { id: wabaId, name: 'Active Connected Store' },
+      };
+    });
+
+    // Call verifyAccountHealth with NO accountId or wabaId
+    const checkResult = await whatsappAccountHealthService.verifyAccountHealth({
+      tenantId: tenantAId,
+    });
+
+    assert.strictEqual(checkResult.success, true);
+    assert.strictEqual(checkResult.accountId, activeAcc._id.toString());
+    assert.strictEqual(checkResult.wabaId, activeAcc.wabaId);
+    assert.strictEqual(checkResult.healthStatus, 'HEALTHY');
+
+    // Also verify getConnectionStatus prioritizes the CONNECTED account
+    const connectionStatus = await whatsappOnboardingService.getConnectionStatus(tenantAId.toString());
+    assert.strictEqual(connectionStatus.connected, true);
+    assert.strictEqual(connectionStatus.account?.id, activeAcc._id.toString());
+    assert.strictEqual(connectionStatus.account?.wabaId, activeAcc.wabaId);
+  });
+
+  // --------------------------------------------------------------------------
+  // Scenario 12: Health check is strictly read-only diagnostics and never wipes config
+  // --------------------------------------------------------------------------
+  await suite.test('12. Health check is strictly read-only and never wipes configuration or phone numbers', async () => {
+    const wabaId = `waba_readonly_${Date.now()}`;
+    const phoneId = `phone_readonly_${Date.now()}`;
+
+    const acc = await WhatsAppAccount.create({
+      tenantId: tenantAId,
+      wabaId,
+      name: 'Read-Only Test WABA',
+      status: 'CONNECTED',
+      accessToken: 'token_that_will_expire',
+    });
+
+    const phone = await WhatsAppNumber.create({
+      tenantId: tenantAId,
+      whatsappAccountId: acc._id,
+      phoneNumberId: phoneId,
+      displayPhoneNumber: '+1 555-0188',
+      status: 'CONNECTED',
+      isRegistered: true,
+    });
+
+    // Mock expired token
+    whatsappCloudApiService.setMockHealthHandler(async () => ({
+      valid: false,
+      error: {
+        code: 190,
+        subcode: 463,
+        message: 'Session has expired',
+        isTransient: false,
+        authErrorCode: 'TOKEN_EXPIRED',
+      },
+    }));
+
+    // Run health check
+    const healthResult = await whatsappAccountHealthService.verifyAccountHealth({
+      tenantId: tenantAId,
+      accountId: acc._id,
+    });
+
+    assert.strictEqual(healthResult.success, false);
+    assert.strictEqual(healthResult.healthStatus, 'EXPIRED');
+    assert.strictEqual(healthResult.reconnectionRequired, true);
+
+    // Verify account document: status is STILL CONNECTED, WABA ID preserved
+    const accountAfter = await WhatsAppAccount.findById(acc._id);
+    assert.strictEqual(accountAfter?.status, 'CONNECTED');
+    assert.strictEqual(accountAfter?.wabaId, wabaId);
+    assert.strictEqual(accountAfter?.name, 'Read-Only Test WABA');
+
+    // Verify phone number document: phone number is STILL registered and CONNECTED
+    const phoneAfter = await WhatsAppNumber.findOne({ tenantId: tenantAId, phoneNumberId: phoneId });
+    assert.ok(phoneAfter);
+    assert.strictEqual(phoneAfter?.status, 'CONNECTED');
+    assert.strictEqual(phoneAfter?.isRegistered, true);
+
+    // Verify getConnectionStatus still returns connected: true with account and numbers
+    const connStatus = await whatsappOnboardingService.getConnectionStatus(tenantAId.toString());
+    assert.strictEqual(connStatus.connected, true);
+    assert.strictEqual(connStatus.account?.wabaId, wabaId);
+    assert.strictEqual(connStatus.account?.health?.healthStatus, 'EXPIRED');
+    assert.strictEqual(connStatus.account?.health?.reconnectionRequired, true);
+    assert.strictEqual(connStatus.phoneNumbers?.length, 1);
+    assert.strictEqual(connStatus.phoneNumbers?.[0].phoneNumberId, phoneId);
   });
 });

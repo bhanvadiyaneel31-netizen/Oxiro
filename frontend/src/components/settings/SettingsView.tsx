@@ -6,6 +6,7 @@ import {
   ShieldCheck,
   CheckCircle2,
   AlertCircle,
+  AlertTriangle,
   RefreshCw,
   Plus,
   Trash2,
@@ -20,10 +21,17 @@ import {
   UserPlus,
   HeartPulse,
   CreditCard,
+  Send,
+  Eye,
+  EyeOff,
+  PowerOff,
+  Info,
+  HelpCircle,
+  SendHorizonal,
 } from 'lucide-react';
 import { api } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
-import type { WhatsAppOnboardingStatus, Agent, CannedResponse } from '../../types';
+import type { WhatsAppOnboardingStatus, Agent, CannedResponse, AccountHealthVerificationResult } from '../../types';
 import { BillingSettingsTab } from './BillingSettingsTab';
 import './SettingsView.css';
 
@@ -38,7 +46,8 @@ export const SettingsView: React.FC = () => {
   const [channelStatus, setChannelStatus] = useState<WhatsAppOnboardingStatus | null>(null);
   const [loadingChannel, setLoadingChannel] = useState(false);
   const [healthChecking, setHealthChecking] = useState(false);
-  const [healthResult, setHealthResult] = useState<any | null>(null);
+  const [healthResult, setHealthResult] = useState<AccountHealthVerificationResult | null>(null);
+  const [showRawDiag, setShowRawDiag] = useState(false);
 
   // Phone PIN registration modal
   const [registeringPhoneId, setRegisteringPhoneId] = useState<string | null>(null);
@@ -79,14 +88,36 @@ export const SettingsView: React.FC = () => {
   const [signupPhoneId, setSignupPhoneId] = useState('');
   const [exchanging, setExchanging] = useState(false);
 
+  // Meta Developer Test Number State
+  const [testAccessToken, setTestAccessToken] = useState('');
+  const [showToken, setShowToken] = useState(false);
+  const [testPhoneId, setTestPhoneId] = useState('');
+  const [testWabaId, setTestWabaId] = useState('');
+  const [testLabel, setTestLabel] = useState('');
+  const [connectingTest, setConnectingTest] = useState(false);
+  const [disconnecting, setDisconnecting] = useState(false);
+
+  // Credential Rotation / Reconnect Modal State
+  const [showReconnectModal, setShowReconnectModal] = useState(false);
+  const [reconnectToken, setReconnectToken] = useState('');
+  const [showReconnectToken, setShowReconnectToken] = useState(false);
+  const [rotatingToken, setRotatingToken] = useState(false);
+
+  // Explicit Test Message Send Modal State
+  const [showTestSendModal, setShowTestSendModal] = useState(false);
+  const [testRecipientPhone, setTestRecipientPhone] = useState('');
+  const [testMessageText, setTestMessageText] = useState('Hello from Oxiro! Your WhatsApp Cloud API test number is successfully connected.');
+  const [sendingTest, setSendingTest] = useState(false);
+  const [testSendResult, setTestSendResult] = useState<{ messageId: string; recipientId: string } | null>(null);
+
   // Alerts
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Load WhatsApp Status
-  const loadChannelStatus = useCallback(async () => {
+  // Load WhatsApp Status (Supports silent refresh without unmounting connected view)
+  const loadChannelStatus = useCallback(async (silent = false) => {
     try {
-      setLoadingChannel(true);
+      if (!silent) setLoadingChannel(true);
       setError(null);
       const res = await api.onboarding.getStatus();
       if (res && res.data) {
@@ -98,24 +129,65 @@ export const SettingsView: React.FC = () => {
       // If 404 or not connected yet, set sanitized offline state
       setChannelStatus({ connected: false });
     } finally {
-      setLoadingChannel(false);
+      if (!silent) setLoadingChannel(false);
     }
   }, []);
 
-  // Run On-Demand Account Health Check
+  // Run On-Demand Account Health Check (Strictly read-only diagnostic)
   const handleCheckHealth = async () => {
     if (!isAdmin) return;
     try {
       setHealthChecking(true);
       setError(null);
-      const res = await api.onboarding.checkHealth();
-      setHealthResult(res.health || res);
-      setActionSuccess('WhatsApp Cloud API account health check completed successfully.');
-      await loadChannelStatus();
+      setActionSuccess(null);
+      const res = await api.onboarding.checkHealth({
+        accountId: channelStatus?.account?.id,
+        wabaId: channelStatus?.account?.wabaId,
+      });
+      const resultData = (res.health || res) as AccountHealthVerificationResult;
+      setHealthResult(resultData);
+      if (res.success && res.healthStatus !== 'EXPIRED' && !res.reconnectionRequired) {
+        setActionSuccess('WhatsApp Cloud API account health check completed successfully.');
+      } else {
+        const errorDetail =
+          res.reconnectionReason ||
+          res.error ||
+          (res.healthStatus === 'EXPIRED'
+            ? 'The WhatsApp access token has expired and requires renewal.'
+            : 'WhatsApp health check detected that the access token requires renewal or re-authorization.');
+        setError(`WhatsApp health check warning: ${errorDetail}`);
+      }
+      await loadChannelStatus(true);
     } catch (err: any) {
       setError(err.message || 'WhatsApp health check failed');
     } finally {
       setHealthChecking(false);
+    }
+  };
+
+  // Rotate / Update Meta Access Token & Reconnect
+  const handleRotateToken = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reconnectToken.trim() || !isAdmin) return;
+    try {
+      setRotatingToken(true);
+      setError(null);
+      const res = await api.onboarding.connectTestAccount({
+        accessToken: reconnectToken.trim(),
+        phoneNumberId: testPhoneId || channelStatus?.phoneNumbers?.[0]?.phoneNumberId || '',
+        wabaId: testWabaId || channelStatus?.account?.wabaId || '',
+        label: testLabel || channelStatus?.account?.name || 'Meta Developer Test Account',
+      });
+      if (res.success) {
+        setActionSuccess('WhatsApp Cloud API access token updated and reconnected successfully!');
+        setShowReconnectModal(false);
+        setReconnectToken('');
+        await loadChannelStatus(true);
+      }
+    } catch (err: any) {
+      setError(err.message || 'Failed to update access token');
+    } finally {
+      setRotatingToken(false);
     }
   };
 
@@ -180,6 +252,79 @@ export const SettingsView: React.FC = () => {
       setError(err.message || 'Meta token exchange failed');
     } finally {
       setExchanging(false);
+    }
+  };
+
+  // Connect Meta Developer Test Account
+  const handleConnectTestAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin || !testAccessToken.trim() || !testPhoneId.trim() || !testWabaId.trim()) return;
+    try {
+      setConnectingTest(true);
+      setError(null);
+      const res = await api.onboarding.connectTestAccount({
+        accessToken: testAccessToken.trim(),
+        phoneNumberId: testPhoneId.trim(),
+        wabaId: testWabaId.trim(),
+        label: testLabel.trim() || undefined,
+      });
+      if (res.success) {
+        setActionSuccess('Meta Developer Test Number successfully verified, encrypted, and connected!');
+        setTestAccessToken('');
+        setTestPhoneId('');
+        setTestWabaId('');
+        setTestLabel('');
+        await loadChannelStatus();
+      }
+    } catch (err: any) {
+      setError(err.message || 'Failed to connect Meta Developer Test Account');
+    } finally {
+      setConnectingTest(false);
+    }
+  };
+
+  // Disconnect WhatsApp Account
+  const handleDisconnectAccount = async () => {
+    if (!isAdmin) return;
+    if (!window.confirm('Are you sure you want to disconnect this WhatsApp Business Account? This will pause outbound messaging and webhook synchronization until reconnected.')) {
+      return;
+    }
+    try {
+      setDisconnecting(true);
+      setError(null);
+      const res = await api.onboarding.disconnectAccount();
+      if (res.success) {
+        setActionSuccess('WhatsApp account disconnected successfully.');
+        setHealthResult(null);
+        await loadChannelStatus();
+      }
+    } catch (err: any) {
+      setError(err.message || 'Failed to disconnect WhatsApp account');
+    } finally {
+      setDisconnecting(false);
+    }
+  };
+
+  // Send Explicit Test Message
+  const handleSendTestMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin || !testRecipientPhone.trim()) return;
+    try {
+      setSendingTest(true);
+      setError(null);
+      setTestSendResult(null);
+      const res = await api.onboarding.sendTestMessage({
+        recipientPhone: testRecipientPhone.trim(),
+        messageText: testMessageText.trim(),
+      });
+      if (res.success) {
+        setTestSendResult(res);
+        setActionSuccess(`Test WhatsApp message sent successfully! Provider Message ID: ${res.messageId}`);
+      }
+    } catch (err: any) {
+      setError(err.message || 'Failed to send test message');
+    } finally {
+      setSendingTest(false);
     }
   };
 
@@ -344,10 +489,6 @@ export const SettingsView: React.FC = () => {
             Configure Meta Cloud API credentials, team members, security API keys, and quick replies.
           </p>
         </div>
-        <div className="workspace-pill">
-          <ShieldCheck size={14} className="text-emerald" />
-          <span>Tenant: {tenant?.name || 'Oxiro Production'}</span>
-        </div>
       </div>
 
       {/* Tab Navigation */}
@@ -400,7 +541,44 @@ export const SettingsView: React.FC = () => {
                 <h3>Meta Cloud API Connection</h3>
                 <p>Manage WhatsApp Business Account (WABA) authorization, token health, and phone registration.</p>
               </div>
-              <div className="card-actions">
+              <div className="card-actions" style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                {(channelStatus?.connected || (channelStatus?.account && channelStatus.account.status === 'CONNECTED')) && isAdmin && (
+                  <>
+                    <button
+                      className="btn btn-primary btn-sm"
+                      onClick={() => {
+                        setShowTestSendModal(true);
+                        setTestSendResult(null);
+                      }}
+                      title="Send a live test message to a verified recipient"
+                    >
+                      <SendHorizonal size={14} />
+                      <span>Send Test Message</span>
+                    </button>
+                    <button
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => {
+                        if (channelStatus.account?.wabaId) setTestWabaId(channelStatus.account.wabaId);
+                        if (channelStatus.phoneNumbers?.[0]?.phoneNumberId) setTestPhoneId(channelStatus.phoneNumbers[0].phoneNumberId);
+                        setShowReconnectModal(true);
+                      }}
+                      title="Rotate or update Meta developer access token"
+                    >
+                      <Key size={14} />
+                      <span>Update Token</span>
+                    </button>
+                    <button
+                      className="btn btn-secondary btn-sm"
+                      onClick={handleDisconnectAccount}
+                      disabled={disconnecting}
+                      style={{ color: '#ef4444', borderColor: '#fca5a5' }}
+                      title="Disconnect WhatsApp Account"
+                    >
+                      <PowerOff size={14} />
+                      <span>{disconnecting ? 'Disconnecting...' : 'Disconnect'}</span>
+                    </button>
+                  </>
+                )}
                 <button
                   className="btn btn-secondary btn-sm"
                   onClick={handleCheckHealth}
@@ -410,6 +588,15 @@ export const SettingsView: React.FC = () => {
                   <HeartPulse size={14} className={healthChecking ? 'animate-spin' : ''} />
                   <span>{healthChecking ? 'Checking...' : 'Run Health Check'}</span>
                 </button>
+                <button
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => loadChannelStatus(false)}
+                  disabled={loadingChannel}
+                  title="Refresh connection status from database"
+                >
+                  <RefreshCw size={14} className={loadingChannel ? 'animate-spin' : ''} />
+                  <span>{loadingChannel ? 'Refreshing...' : 'Refresh Status'}</span>
+                </button>
               </div>
             </div>
 
@@ -418,27 +605,186 @@ export const SettingsView: React.FC = () => {
                 <RefreshCw size={24} className="animate-spin" />
                 <p>Checking channel connectivity...</p>
               </div>
-            ) : channelStatus?.connected ? (
+            ) : (channelStatus?.connected || (channelStatus?.account && channelStatus.account.status === 'CONNECTED')) ? (
               <div className="connected-channel-view">
                 <div className="connection-banner connection-active">
                   <CheckCircle2 size={20} />
-                  <div>
-                    <strong>WhatsApp Business Account Connected</strong>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                      <strong>WhatsApp Business Account Connected</strong>
+                      {channelStatus.account?.credentialMetadata?.credentialSource === 'MANUAL' && (
+                        <span className="badge badge-warning" style={{ fontSize: '0.7rem', padding: '0.15rem 0.5rem' }}>
+                          DEVELOPER TEST NUMBER
+                        </span>
+                      )}
+                    </div>
                     <span className="waba-id-text">
                       WABA ID: {channelStatus.account?.wabaId || 'Registered'}
+                      {channelStatus.account?.name ? ` • ${channelStatus.account.name}` : ''}
                     </span>
                   </div>
-                  <span className="badge badge-success">
+                  <span className={`badge ${
+                    channelStatus.account?.health?.healthStatus === 'HEALTHY'
+                      ? 'badge-success'
+                      : channelStatus.account?.health?.healthStatus === 'EXPIRED'
+                      ? 'badge-warning'
+                      : 'badge-danger'
+                  }`}>
                     {channelStatus.account?.health?.healthStatus || 'HEALTHY'}
                   </span>
                 </div>
 
-                {healthResult && (
-                  <div className="health-diagnostics-box">
-                    <div className="diag-header">
-                      <Radio size={14} /> Diagnostic Result:
+                {/* Prominent Actionable Warning when Token Expired or Reconnection Required */}
+                {(channelStatus.account?.health?.reconnectionRequired || channelStatus.account?.health?.healthStatus === 'EXPIRED') && (
+                  <div className="token-expiry-alert-prominent" style={{
+                    background: 'rgba(239, 68, 68, 0.12)',
+                    border: '1px solid rgba(239, 68, 68, 0.4)',
+                    borderRadius: '8px',
+                    padding: '1rem',
+                    marginTop: '1rem',
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: '0.75rem',
+                  }}>
+                    <AlertCircle size={20} style={{ color: '#ef4444', flexShrink: 0, marginTop: '2px' }} />
+                    <div style={{ flex: 1 }}>
+                      <strong style={{ color: '#fca5a5', fontSize: '0.95rem' }}>
+                        {channelStatus.account.health?.healthStatus === 'EXPIRED' ? 'Access Token Expired' : 'Reconnection Required'}
+                      </strong>
+                      <p style={{ margin: '0.25rem 0 0.5rem 0', color: '#e2e8f0', fontSize: '0.875rem' }}>
+                        {channelStatus.account.health?.reconnectionReason || 'Access token expired. Generate a fresh Meta access token and reconnect.'}
+                      </p>
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-xs"
+                          onClick={() => {
+                            if (channelStatus.account?.wabaId) setTestWabaId(channelStatus.account.wabaId);
+                            if (channelStatus.phoneNumbers?.[0]?.phoneNumberId) setTestPhoneId(channelStatus.phoneNumbers[0].phoneNumberId);
+                            setShowReconnectModal(true);
+                          }}
+                          style={{ marginTop: '0.25rem' }}
+                        >
+                          <Key size={12} style={{ marginRight: '4px' }} />
+                          Update Access Token &amp; Reconnect
+                        </button>
+                      )}
                     </div>
-                    <pre>{JSON.stringify(healthResult, null, 2)}</pre>
+                  </div>
+                )}
+
+                {channelStatus.account?.credentialMetadata?.credentialSource === 'MANUAL' && (
+                  <div className="token-expiry-warning">
+                    <Info size={18} style={{ flexShrink: 0 }} />
+                    <div>
+                      <strong>Temporary Meta Developer Access Token Active</strong>
+                      <p>
+                        Connected using a Meta Cloud API Developer Test Token. Meta temporary access tokens expire after 24 hours.
+                        {channelStatus.account.credentialMetadata.expiresAt && (
+                          <span> (Estimated expiry: {new Date(channelStatus.account.credentialMetadata.expiresAt).toLocaleString()}). </span>
+                        )}
+                        When it expires, generate a fresh token from Meta App Dashboard &gt; WhatsApp &gt; API Setup and reconnect.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {healthResult && (
+                  <div className="health-diagnostics-card" data-testid="health-diagnostics-card">
+                    <div className="diag-header-bar">
+                      <div className="diag-header-title">
+                        <HeartPulse size={16} className="diag-icon-pulse" />
+                        <strong>WhatsApp Cloud API Health Diagnostics</strong>
+                        {healthResult.healthStatus && (
+                          <span
+                            className={`health-status-badge badge-${healthResult.healthStatus.toLowerCase()}`}
+                            data-testid="health-status-badge"
+                          >
+                            {healthResult.healthStatus}
+                          </span>
+                        )}
+                      </div>
+                      <div className="diag-header-actions">
+                        {healthResult.lastCheckedAt && (
+                          <span className="diag-timestamp">
+                            Checked: {new Date(healthResult.lastCheckedAt).toLocaleTimeString()}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          className="btn-diag-dismiss"
+                          onClick={() => setHealthResult(null)}
+                          title="Dismiss diagnostics"
+                          aria-label="Dismiss diagnostics"
+                        >
+                          <X size={14} />
+                        </button>
+                      </div>
+                    </div>
+
+                    {healthResult.checks ? (
+                      <div className="diag-grid">
+                        {Object.entries(healthResult.checks).map(([key, check]) => {
+                          if (!check) return null;
+                          const statusClass = (check.status || 'unknown').toLowerCase();
+                          return (
+                            <div
+                              key={key}
+                              className={`diag-item-card diag-status-${statusClass}`}
+                              data-testid={`diag-check-${key}`}
+                            >
+                              <div className="diag-item-top">
+                                <div className="diag-item-info">
+                                  <div className="diag-item-name">{check.name || key}</div>
+                                  <div className="diag-item-message">{check.message}</div>
+                                </div>
+                                <span className={`diag-pill pill-${statusClass}`}>
+                                  {check.status === 'HEALTHY' && <CheckCircle2 size={12} />}
+                                  {check.status === 'WARNING' && <AlertTriangle size={12} />}
+                                  {check.status === 'FAILED' && <AlertCircle size={12} />}
+                                  {check.status === 'UNAVAILABLE' && <HelpCircle size={12} />}
+                                  <span>{check.status}</span>
+                                </span>
+                              </div>
+                              {check.details && Object.keys(check.details).length > 0 && (
+                                <div className="diag-item-details">
+                                  {Object.entries(check.details).map(([k, v]) => (
+                                    <span key={k} className="diag-detail-chip">
+                                      <span className="diag-chip-label">{k}:</span>
+                                      <span className="diag-chip-val">
+                                        {typeof v === 'object' ? JSON.stringify(v) : String(v)}
+                                      </span>
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="diag-summary-box">
+                        <p className="diag-item-message">
+                          {healthResult.message ||
+                            (typeof healthResult.status === 'string'
+                              ? `Status: ${healthResult.status}`
+                              : 'Health check returned results successfully.')}
+                        </p>
+                      </div>
+                    )}
+
+                    <div className="diag-raw-toggle">
+                      <button
+                        type="button"
+                        className="btn-diag-raw"
+                        onClick={() => setShowRawDiag(!showRawDiag)}
+                      >
+                        {showRawDiag ? 'Hide Raw Details' : 'View Raw Diagnostics JSON'}
+                      </button>
+                      {showRawDiag && (
+                        <pre className="diag-raw-pre">{JSON.stringify(healthResult, null, 2)}</pre>
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -479,6 +825,32 @@ export const SettingsView: React.FC = () => {
                     </div>
                   )}
                 </div>
+
+                {/* Webhook Configuration Details */}
+                <div className="webhook-info-box">
+                  <div className="webhook-info-header">
+                    <Radio size={16} />
+                    <strong>Webhook Ingestion & Routing</strong>
+                  </div>
+                  <p>
+                    Inbound WhatsApp messages and delivery statuses are routed through Oxiro's webhook endpoint.
+                    For local testing, expose port 5001 using a public tunnel (e.g. ngrok or Cloudflare Tunnel).
+                  </p>
+                  <div className="webhook-details-grid">
+                    <div className="webhook-detail-item">
+                      <label>Callback URL</label>
+                      <code>https://&lt;your-public-tunnel&gt;/webhooks/whatsapp</code>
+                    </div>
+                    <div className="webhook-detail-item">
+                      <label>Verify Token</label>
+                      <code>WHATSAPP_WEBHOOK_VERIFY_TOKEN (configured server-side)</code>
+                    </div>
+                    <div className="webhook-detail-item">
+                      <label>Subscribed Webhook Fields</label>
+                      <code>messages</code>
+                    </div>
+                  </div>
+                </div>
               </div>
             ) : (
               <div className="disconnected-channel-view">
@@ -490,21 +862,129 @@ export const SettingsView: React.FC = () => {
                   </div>
                 </div>
 
+                {/* Option 1: Meta Developer Test Number (Local / Dev Testing) */}
+                {channelStatus?.allowDevTestConnection !== false && (
+                  <div className="dev-test-connection-card">
+                    <div className="dev-test-card-header">
+                      <div className="dev-test-header-text">
+                        <h4>Connect Meta Developer Test Number (Local Testing)</h4>
+                        <p>
+                          Enter your Meta-provided WhatsApp Cloud API test number credentials from the Meta App Dashboard (WhatsApp &gt; API Setup).
+                          Tokens are encrypted at rest with AES-256-GCM and never exposed to the browser.
+                        </p>
+                      </div>
+                      <span className="badge badge-dev">DEV / TEST ONLY</span>
+                    </div>
+
+                    <form onSubmit={handleConnectTestAccount} className="dev-test-form">
+                      <div className="form-group">
+                        <label>
+                          Meta Developer Temporary Access Token *
+                          <span className="label-hint">(Never stored in plaintext; masked upon save)</span>
+                        </label>
+                        <div className="password-input-wrapper">
+                          <input
+                            type={showToken ? 'text' : 'password'}
+                            required
+                            placeholder="EAAB... (Paste temporary token from Meta API Setup)"
+                            value={testAccessToken}
+                            onChange={(e) => setTestAccessToken(e.target.value)}
+                            className="text-input"
+                            autoComplete="off"
+                          />
+                          <button
+                            type="button"
+                            className="token-toggle-btn"
+                            onClick={() => setShowToken(!showToken)}
+                            title={showToken ? 'Hide token' : 'Show token'}
+                          >
+                            {showToken ? <EyeOff size={16} /> : <Eye size={16} />}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="form-row-grid">
+                        <div className="form-group">
+                          <label>Phone Number ID *</label>
+                          <input
+                            type="text"
+                            required
+                            placeholder="e.g. 1303957239475438"
+                            value={testPhoneId}
+                            onChange={(e) => setTestPhoneId(e.target.value)}
+                            className="text-input"
+                          />
+                        </div>
+
+                        <div className="form-group">
+                          <label>WhatsApp Business Account ID (WABA ID) *</label>
+                          <input
+                            type="text"
+                            required
+                            placeholder="e.g. 2051657052221590"
+                            value={testWabaId}
+                            onChange={(e) => setTestWabaId(e.target.value)}
+                            className="text-input"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="form-group">
+                        <label>Optional Connection Label</label>
+                        <input
+                          type="text"
+                          placeholder="e.g. Meta Developer Test Number (Dev Team)"
+                          value={testLabel}
+                          onChange={(e) => setTestLabel(e.target.value)}
+                          className="text-input"
+                        />
+                      </div>
+
+                      <div className="dev-test-callout">
+                        <HelpCircle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
+                        <div style={{ fontSize: '0.8rem', lineHeight: '1.4' }}>
+                          <strong>Testing Checklist:</strong>
+                          <ol style={{ margin: '0.25rem 0 0 1.25rem', padding: 0 }}>
+                            <li>Add your personal WhatsApp number to Meta's 'To' recipient test list in Meta App Dashboard.</li>
+                            <li>Meta developer test tokens expire after 24 hours; generate a fresh token whenever expired.</li>
+                            <li>Clicking below will verify Phone Number &amp; WABA ownership server-side via Graph API before connecting.</li>
+                          </ol>
+                        </div>
+                      </div>
+
+                      <div className="form-actions" style={{ marginTop: '0.5rem' }}>
+                        <button
+                          type="submit"
+                          className="btn btn-primary"
+                          disabled={connectingTest || !testAccessToken.trim() || !testPhoneId.trim() || !testWabaId.trim() || !isAdmin}
+                        >
+                          <CheckCircle2 size={15} />
+                          <span>{connectingTest ? 'Verifying & Connecting...' : 'Connect Meta Test Number'}</span>
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                )}
+
+                {/* Option 2: Meta Embedded Signup (Production / Real Customer Onboarding) */}
                 <div className="onboarding-instructions">
-                  <h4>Embedded Signup Prerequisite</h4>
+                  <h4>Meta Embedded Signup (Standard Production Flow)</h4>
+                  <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '0.75rem' }}>
+                    Use Embedded Signup for onboarding standard customer WhatsApp Business Accounts via Facebook Login.
+                  </p>
                   <ol>
                     <li>Ensure you have a verified Meta Business Manager account.</li>
                     <li>Have a clean, unassigned phone number ready to receive SMS/Voice OTP verification.</li>
                     <li>Clicking connect will launch the Meta Embedded Signup modal.</li>
                   </ol>
                   <button
-                    className="btn btn-primary"
+                    className="btn btn-secondary"
                     disabled={!isAdmin || signupLoading}
                     title={!isAdmin ? 'Admin role required' : 'Launch Meta Embedded Signup'}
                     onClick={handleLaunchEmbeddedSignup}
                   >
                     <ExternalLink size={15} />
-                    <span>{signupLoading ? 'Connecting...' : 'Connect WhatsApp Business Account'}</span>
+                    <span>{signupLoading ? 'Connecting...' : 'Launch Meta Embedded Signup'}</span>
                   </button>
                 </div>
               </div>
@@ -970,6 +1450,193 @@ export const SettingsView: React.FC = () => {
                   disabled={exchanging || !signupCode.trim()}
                 >
                   {exchanging ? 'Exchanging Credentials...' : 'Complete Registration'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Explicit Send Test Message */}
+      {showTestSendModal && (
+        <div className="modal-overlay">
+          <div className="modal-dialog">
+            <div className="modal-header">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <SendHorizonal size={18} style={{ color: 'var(--primary-color)' }} />
+                <h3>Send WhatsApp Test Message</h3>
+              </div>
+              <button className="modal-close-btn" onClick={() => setShowTestSendModal(false)}>
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={handleSendTestMessage} className="modal-body">
+              <div className="connection-banner" style={{ background: 'var(--bg-primary)', padding: '0.75rem 1rem' }}>
+                <Info size={16} style={{ flexShrink: 0 }} />
+                <p style={{ fontSize: '0.8rem', margin: 0, color: 'var(--text-secondary)' }}>
+                  For Meta Developer Test accounts, messages can only be delivered to numbers explicitly added to your
+                  <strong> 'To' recipient test list</strong> in Meta App Dashboard &gt; WhatsApp &gt; API Setup.
+                </p>
+              </div>
+
+              {testSendResult && (
+                <div
+                  className="connection-banner"
+                  style={{
+                    background: '#f0fdf4',
+                    borderColor: '#bbf7d0',
+                    color: '#166534',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.5rem',
+                    padding: '0.75rem 1rem',
+                  }}
+                >
+                  <CheckCircle2 size={18} />
+                  <div>
+                    <strong>Message Delivered to Provider!</strong>
+                    <p style={{ fontSize: '0.75rem', margin: 0, fontFamily: 'monospace' }}>
+                      ID: {testSendResult.messageId}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              <div className="form-group">
+                <label>Recipient WhatsApp Phone Number *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. +1 555 123 4567 or 919876543210"
+                  value={testRecipientPhone}
+                  onChange={(e) => setTestRecipientPhone(e.target.value)}
+                  className="text-input"
+                />
+                <small style={{ color: 'var(--text-secondary)', fontSize: '0.75rem' }}>
+                  Include country code with no punctuation or spaces.
+                </small>
+              </div>
+
+              <div className="form-group">
+                <label>Test Message Body *</label>
+                <textarea
+                  rows={3}
+                  required
+                  value={testMessageText}
+                  onChange={(e) => setTestMessageText(e.target.value)}
+                  className="textarea-input"
+                />
+              </div>
+
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setShowTestSendModal(false)}
+                >
+                  Close
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={sendingTest || !testRecipientPhone.trim() || !testMessageText.trim()}
+                >
+                  <Send size={14} />
+                  <span>{sendingTest ? 'Sending Message...' : 'Send Test Message'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Update Access Token & Reconnect (Credential Rotation) */}
+      {showReconnectModal && (
+        <div className="modal-overlay">
+          <div className="modal-dialog">
+            <div className="modal-header">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <Key size={18} style={{ color: 'var(--primary-color)' }} />
+                <h3>Update Access Token &amp; Reconnect</h3>
+              </div>
+              <button className="modal-close-btn" onClick={() => setShowReconnectModal(false)}>
+                <X size={16} />
+              </button>
+            </div>
+            <form onSubmit={handleRotateToken} className="modal-body">
+              <div className="connection-banner" style={{ background: 'var(--bg-primary)', padding: '0.75rem 1rem' }}>
+                <Info size={16} style={{ flexShrink: 0 }} />
+                <p style={{ fontSize: '0.8rem', margin: 0, color: 'var(--text-secondary)' }}>
+                  Meta temporary developer access tokens expire every 24 hours. Paste a fresh token from Meta App Dashboard &gt; WhatsApp &gt; API Setup to renew the connection without resetting your account setup.
+                </p>
+              </div>
+
+              <div className="form-group">
+                <label>
+                  Fresh Meta Developer Access Token *
+                  <span className="label-hint">(Encrypted server-side with AES-256-GCM)</span>
+                </label>
+                <div className="password-input-wrapper">
+                  <input
+                    type={showReconnectToken ? 'text' : 'password'}
+                    required
+                    placeholder="EAAB... (Paste fresh temporary access token)"
+                    value={reconnectToken}
+                    onChange={(e) => setReconnectToken(e.target.value)}
+                    className="text-input"
+                    autoComplete="off"
+                  />
+                  <button
+                    type="button"
+                    className="token-toggle-btn"
+                    onClick={() => setShowReconnectToken(!showReconnectToken)}
+                    title={showReconnectToken ? 'Hide token' : 'Show token'}
+                  >
+                    {showReconnectToken ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="form-row-grid">
+                <div className="form-group">
+                  <label>Phone Number ID</label>
+                  <input
+                    type="text"
+                    value={testPhoneId || channelStatus?.phoneNumbers?.[0]?.phoneNumberId || ''}
+                    onChange={(e) => setTestPhoneId(e.target.value)}
+                    className="text-input"
+                    placeholder="e.g. 1303957239475438"
+                    required
+                  />
+                </div>
+                <div className="form-group">
+                  <label>WABA ID</label>
+                  <input
+                    type="text"
+                    value={testWabaId || channelStatus?.account?.wabaId || ''}
+                    onChange={(e) => setTestWabaId(e.target.value)}
+                    className="text-input"
+                    placeholder="e.g. 2051657052221590"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setShowReconnectModal(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={rotatingToken || !reconnectToken.trim()}
+                >
+                  <RefreshCw size={14} className={rotatingToken ? 'animate-spin' : ''} />
+                  <span>{rotatingToken ? 'Verifying & Reconnecting...' : 'Save & Reconnect'}</span>
                 </button>
               </div>
             </form>

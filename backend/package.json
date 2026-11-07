@@ -4,13 +4,20 @@
   "description": "Wababa / Oxiro WhatsApp SaaS Backend - Meta WhatsApp Cloud API Webhook Integration",
   "main": "dist/server.js",
   "scripts": {
-    "dev": "tsx watch src/server.ts",
+    "dev": "node scripts/dev_supervisor.mjs",
+    "dev:watch": "node scripts/dev_supervisor.mjs",
+    "dev:stable": "tsx src/server.ts",
+    "dev:nodemon": "nodemon --config nodemon.json",
+    "dev:tsx-watch": "tsx watch --clear-screen=false --exclude 'dist/**' --exclude 'node_modules/**' --exclude 'node_modules.nosync/**' --exclude 'logs/**' --exclude 'coverage/**' --exclude 'test/**' --exclude 'scripts/**' --exclude 'tmp/**' --exclude '*.log' src/server.ts",
     "build": "tsc",
     "pretest": "npm run build",
     "start": "node dist/server.js",
     "test": "node scripts/run_dist_tests.js",
     "test:all": "node scripts/run_all_tests.js",
+    "test:smoke": "tsx scripts/run_e2e_smoketest.ts",
+    "test:e2e:isolated": "tsx scripts/run_e2e_smoketest.ts --isolated",
     "migrate:templates": "tsx scripts/migrate_template_indexes.ts",
+    "migrate:followups": "tsx scripts/migrate_followup_indexes.ts",
     "migrate:ledger": "tsx scripts/migrate_inbound_ledger_indexes.ts",
     "migrate:webhook-events": "tsx scripts/migrate_webhook_event_indexes.ts"
   },
@@ -40,6 +47,7 @@
     "@types/multer": "^2.3.0",
     "@types/node": "^22.10.2",
     "mongodb-memory-server": "^11.3.0",
+    "nodemon": "^3.1.14",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2"
   }
