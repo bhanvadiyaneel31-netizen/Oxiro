@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MongoMemoryServer } from 'mongodb-memory-server';
-import { MongoClient, Db, ObjectId } from 'mongodb';
+import { MongoClient, Db, ObjectId, Binary, Long, Decimal128, Int32, Double } from 'mongodb';
 import {
   buildMalformedWebhookQuery,
   deepScanPayloadForTargets,
@@ -446,6 +446,102 @@ test('▶ Webhook Fail-Closed & Dependency Query Specification Suite', async (su
     assert.equal(deepScanPayloadForTargets(null, targets).hit, false);
     assert.equal(deepScanPayloadForTargets(42, targets).hit, false);
     assert.equal(deepScanPayloadForTargets('random string without target ids', targets).hit, false);
+
+    // (c) phoneNumberId 1303957239475438 stored as a Number inside a payload is detected
+    const phoneNum = 1303957239475438;
+    assert.equal(deepScanPayloadForTargets({ phone_number_id: phoneNum }, targets).hit, true);
+    assert.equal(deepScanPayloadForTargets({ nested: { numField: phoneNum } }, targets).hit, true);
+    assert.equal(deepScanPayloadForTargets([123, phoneNum, 456], targets).hit, true);
+
+    // (d) Binary/Buffer payload values & fail-closed security invariants
+    const rawBuffer = Buffer.from('some binary data without target');
+    assert.equal(deepScanPayloadForTargets({ raw: rawBuffer }, targets).hit, false);
+    const bsonBinary = new Binary(rawBuffer);
+    assert.equal(deepScanPayloadForTargets({ bin: bsonBinary }, targets).hit, false);
+    const targetBuffer = Buffer.from(`contains_${TARGET_PHONE_ID}_inside`);
+    assert.equal(deepScanPayloadForTargets({ raw: targetBuffer }, targets).hit, true);
+    assert.equal(deepScanPayloadForTargets({ bin: new Binary(targetBuffer) }, targets).hit, true);
+
+  });
+
+  await suite.test('Binary whose decode throws blocks with <unscannable>', async () => {
+    const targets = [TARGET_WABA_ID, TARGET_PHONE_ID, DUP_ACCOUNT_ID.toHexString(), DUP_NUMBER_ID.toHexString()];
+    const throwingBinary = {
+      _bsontype: 'Binary',
+      get buffer(): Buffer {
+        throw new Error('Corrupted binary decode error');
+      },
+    };
+    const throwRes = deepScanPayloadForTargets({ corrupted: throwingBinary }, targets);
+    assert.equal(throwRes.hit, true, 'Binary whose decode throws must block');
+    assert.equal(throwRes.matchedTarget, '<unscannable>');
+  });
+
+  await suite.test('Binary containing the wabaId in utf16le blocks', async () => {
+    const targets = [TARGET_WABA_ID, TARGET_PHONE_ID, DUP_ACCOUNT_ID.toHexString(), DUP_NUMBER_ID.toHexString()];
+    const utf16Binary = new Binary(Buffer.from(`prefix_${TARGET_WABA_ID}_suffix`, 'utf16le'));
+    const utf16Res = deepScanPayloadForTargets({ data: utf16Binary }, targets);
+    assert.equal(utf16Res.hit, true, 'Binary containing wabaId in utf16le must block');
+    assert.equal(utf16Res.matchedTarget, TARGET_WABA_ID);
+  });
+
+  await suite.test('Binary containing it as base64 blocks', async () => {
+    const targets = [TARGET_WABA_ID, TARGET_PHONE_ID, DUP_ACCOUNT_ID.toHexString(), DUP_NUMBER_ID.toHexString()];
+    const b64EncodedTarget = Buffer.from(TARGET_WABA_ID, 'utf8').toString('base64');
+    const base64Binary = new Binary(Buffer.from(`data:text/plain;base64,${b64EncodedTarget}`, 'utf8'));
+    const base64Res = deepScanPayloadForTargets({ data: base64Binary }, targets);
+    assert.equal(base64Res.hit, true, 'Binary containing wabaId as base64 must block');
+    assert.equal(base64Res.matchedTarget, TARGET_WABA_ID);
+  });
+
+  await suite.test('A harmless binary with no ids does not block', async () => {
+    const targets = [TARGET_WABA_ID, TARGET_PHONE_ID, DUP_ACCOUNT_ID.toHexString(), DUP_NUMBER_ID.toHexString()];
+    const harmlessBinary = new Binary(Buffer.from('completely harmless binary payload with no ids whatsoever'));
+    const harmlessRes = deepScanPayloadForTargets({ data: harmlessBinary }, targets);
+    assert.equal(harmlessRes.hit, false, 'Harmless binary must not block');
+  });
+
+  await suite.test('deepScanPayloadForTargets returns hit:false for realistic BSON types without target ids', async () => {
+    const targets = [TARGET_WABA_ID, TARGET_PHONE_ID, DUP_ACCOUNT_ID.toHexString(), DUP_NUMBER_ID.toHexString()];
+    const cleanBsonEvent = {
+      date: new Date('2026-05-15T12:00:00.000Z'),
+      objectId: new ObjectId(),
+      long: Long.fromNumber(987654321),
+      decimal: Decimal128.fromString('1234.56'),
+      int32: new Int32(42),
+      double: new Double(3.14159),
+      nullVal: null,
+      undefVal: undefined,
+      regex: /^webhook_event_[0-9]+$/i,
+      nestedArray: [
+        new ObjectId(),
+        Long.fromNumber(111222333),
+        [new Int32(7), new Double(99.9)],
+      ],
+      nestedObject: {
+        timestamp: new Date('2026-06-01T08:30:00.000Z'),
+        subDecimal: Decimal128.fromString('0.001'),
+        subRegex: /okiro_clean/,
+        subNull: null,
+      },
+    };
+    const res = deepScanPayloadForTargets(cleanBsonEvent, targets);
+    assert.equal(res.hit, false, 'Clean event with realistic BSON types must return hit: false');
+
+    // Verify detection if BSON Long or Decimal contains target ID
+    assert.equal(deepScanPayloadForTargets({ phoneLong: Long.fromString(TARGET_PHONE_ID) }, targets).hit, true);
+    assert.equal(deepScanPayloadForTargets({ wabaDecimal: Decimal128.fromString(TARGET_WABA_ID) }, targets).hit, true);
+  });
+
+  await suite.test('Unknown value types must block with <unscannable>, not be skipped', async () => {
+    const targets = [TARGET_WABA_ID, TARGET_PHONE_ID, DUP_ACCOUNT_ID.toHexString(), DUP_NUMBER_ID.toHexString()];
+    const symRes = deepScanPayloadForTargets(Symbol('unknown_type'), targets);
+    assert.equal(symRes.hit, true, 'Symbol type must block');
+    assert.equal(symRes.matchedTarget, '<unscannable>');
+
+    const fnRes = deepScanPayloadForTargets({ fn: () => {} }, targets);
+    assert.equal(fnRes.hit, true, 'Function type must block');
+    assert.equal(fnRes.matchedTarget, '<unscannable>');
   });
 
   await suite.test('auditWabaArchivalPreconditions enforces --acknowledge-unparsed-webhooks with exact count', async () => {
@@ -514,6 +610,59 @@ test('▶ Webhook Fail-Closed & Dependency Query Specification Suite', async (su
     });
     await assert.rejects(
       auditWabaArchivalPreconditions(db, { devTenantId, apexTenantId, acknowledgeUnparsedWebhooks: 3 }),
+      /Integrity Failure: 1 malformed webhook event\(s\) contain target identifiers/
+    );
+  });
+
+  await suite.test('Precondition audit with 512 seeded flattened webhook events', async () => {
+    // Reset webhookevents collection
+    await db.collection('webhookevents').deleteMany({});
+
+    // Seed 512 flattened webhook events with NO target IDs
+    const docs = [];
+    for (let i = 0; i < 512; i++) {
+      docs.push({
+        _id: new ObjectId(),
+        tenantId: devTenantId,
+        payload: {
+          event: `flattened_unparsed_${i}`,
+          details: { index: i, description: 'malformed event with no target ids' },
+        },
+      });
+    }
+    await db.collection('webhookevents').insertMany(docs);
+
+    // (a) 512 seeded flattened webhook events with no target ids, acknowledged with N=512, passes
+    const result = await auditWabaArchivalPreconditions(db, {
+      devTenantId,
+      apexTenantId,
+      acknowledgeUnparsedWebhooks: 512,
+    });
+    assert.equal(result.unparsedWebhooks.count, 512);
+    assert.equal(result.unparsedWebhooks.eventIds.length, 512);
+
+    // (b) same, but one event has the target wabaId deep inside: still blocks
+    const rogueId = new ObjectId();
+    await db.collection('webhookevents').insertOne({
+      _id: rogueId,
+      tenantId: devTenantId,
+      payload: {
+        envelope: {
+          deep_nested: {
+            field: {
+              waba_reference: TARGET_WABA_ID,
+            },
+          },
+        },
+      },
+    });
+
+    await assert.rejects(
+      auditWabaArchivalPreconditions(db, {
+        devTenantId,
+        apexTenantId,
+        acknowledgeUnparsedWebhooks: 513,
+      }),
       /Integrity Failure: 1 malformed webhook event\(s\) contain target identifiers/
     );
   });

@@ -370,34 +370,144 @@ export function deepScanPayloadForTargets(
   targets: string[],
   seen: Set<any> = new Set()
 ): { hit: boolean; matchedTarget?: string } {
-  if (payload === null || payload === undefined) {
-    return { hit: false };
-  }
-
-  if (typeof payload === 'string') {
-    for (const target of targets) {
-      if (payload.includes(target)) {
-        return { hit: true, matchedTarget: target };
-      }
+  try {
+    if (payload === null || payload === undefined) {
+      return { hit: false };
     }
-    return { hit: false };
-  }
 
-  if (typeof payload === 'number' || typeof payload === 'boolean') {
-    const s = String(payload);
-    for (const target of targets) {
-      if (s === target) {
-        return { hit: true, matchedTarget: target };
+    if (typeof payload === 'string') {
+      for (const target of targets) {
+        if (payload.includes(target)) {
+          return { hit: true, matchedTarget: target };
+        }
       }
+      return { hit: false };
     }
-    return { hit: false };
-  }
 
-  if (typeof payload === 'object') {
+    if (typeof payload === 'number' || typeof payload === 'boolean' || typeof payload === 'bigint') {
+      const s = String(payload);
+      for (const target of targets) {
+        if (s === target || s.includes(target)) {
+          return { hit: true, matchedTarget: target };
+        }
+      }
+      return { hit: false };
+    }
+
+    // Unknown primitive types (symbol, function, etc.) must fail closed
+    if (typeof payload !== 'object') {
+      return { hit: true, matchedTarget: '<unscannable>' };
+    }
+
     if (seen.has(payload)) {
       return { hit: false };
     }
     seen.add(payload);
+
+    // Realistic JS/BSON value types: Date, RegExp, BSONRegExp
+    if (payload instanceof Date) {
+      const s = isNaN(payload.getTime()) ? String(payload) : payload.toISOString();
+      for (const target of targets) {
+        if (s.includes(target)) {
+          return { hit: true, matchedTarget: target };
+        }
+      }
+      return { hit: false };
+    }
+
+    if (payload instanceof RegExp || (payload && payload._bsontype === 'BSONRegExp')) {
+      const s = String(payload.pattern || payload.source || payload);
+      for (const target of targets) {
+        if (s.includes(target)) {
+          return { hit: true, matchedTarget: target };
+        }
+      }
+      return { hit: false };
+    }
+
+    // Realistic BSON scalar types: Long, Decimal128, Int32, Double
+    if (
+      payload._bsontype === 'Long' ||
+      payload._bsontype === 'Decimal128' ||
+      payload._bsontype === 'Int32' ||
+      payload._bsontype === 'Double'
+    ) {
+      const s = typeof payload.toString === 'function' ? payload.toString() : String(payload);
+      for (const target of targets) {
+        if (s === target || s.includes(target)) {
+          return { hit: true, matchedTarget: target };
+        }
+      }
+      return { hit: false };
+    }
+
+    // Buffer or BSON Binary handling: fail-closed on unreadable binary
+    if (Buffer.isBuffer(payload) || (payload && payload._bsontype === 'Binary')) {
+      let rawBuf: Buffer | null = null;
+      try {
+        if (Buffer.isBuffer(payload)) {
+          rawBuf = payload;
+        } else if (payload.buffer && Buffer.isBuffer(payload.buffer)) {
+          rawBuf = payload.buffer;
+        } else if (typeof payload.value === 'function') {
+          const val = payload.value(true);
+          if (Buffer.isBuffer(val)) {
+            rawBuf = val;
+          }
+        }
+      } catch {
+        return { hit: true, matchedTarget: '<unscannable>' };
+      }
+
+      if (!rawBuf || !Buffer.isBuffer(rawBuf)) {
+        return { hit: true, matchedTarget: '<unscannable>' };
+      }
+
+      try {
+        // Multi-encoding target searches:
+        // Renderings: utf8, utf16le, base64 (decode and encode), and hex string
+        const utf8Str = rawBuf.toString('utf8');
+        const utf16leStr = rawBuf.toString('utf16le');
+        const base64Str = rawBuf.toString('base64');
+        const hexStr = rawBuf.toString('hex');
+
+        // Check if rawBuf contains base64-encoded text that decodes to target
+        let decodedFromUtf8Base64 = '';
+        try {
+          decodedFromUtf8Base64 = Buffer.from(utf8Str.replace(/[^A-Za-z0-9+/=]/g, ''), 'base64').toString('utf8');
+        } catch {
+          // Ignore base64 decoding error of non-base64 text
+        }
+
+        for (const target of targets) {
+          const targetUtf8Buf = Buffer.from(target, 'utf8');
+          const targetUtf16leBuf = Buffer.from(target, 'utf16le');
+          const targetBase64 = targetUtf8Buf.toString('base64');
+          const targetHex = targetUtf8Buf.toString('hex');
+
+          if (
+            // utf8 search
+            utf8Str.includes(target) ||
+            rawBuf.includes(targetUtf8Buf) ||
+            // utf16le search
+            utf16leStr.includes(target) ||
+            rawBuf.includes(targetUtf16leBuf) ||
+            // base64 renderings (decode and encode)
+            utf8Str.includes(targetBase64) ||
+            base64Str.includes(targetBase64) ||
+            (decodedFromUtf8Base64 && decodedFromUtf8Base64.includes(target)) ||
+            // hex string search
+            hexStr.includes(target.toLowerCase()) ||
+            hexStr.includes(targetHex)
+          ) {
+            return { hit: true, matchedTarget: target };
+          }
+        }
+        return { hit: false };
+      } catch {
+        return { hit: true, matchedTarget: '<unscannable>' };
+      }
+    }
 
     // If it's a BSON ObjectId or has toHexString / toString
     if (payload._bsontype === 'ObjectID' || typeof payload.toHexString === 'function') {
@@ -427,9 +537,11 @@ export function deepScanPayloadForTargets(
       const res = deepScanPayloadForTargets(val, targets, seen);
       if (res.hit) return res;
     }
-  }
 
-  return { hit: false };
+    return { hit: false };
+  } catch {
+    return { hit: true, matchedTarget: '<unscannable>' };
+  }
 }
 
 // ============================================================================

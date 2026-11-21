@@ -1,4 +1,4 @@
-import test from 'node:test';
+import { test, describe, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { MongoClient, Db, ObjectId, Int32 } from 'mongodb';
@@ -24,13 +24,13 @@ import {
  * ============================================================================
  */
 
-test('▶ Migration Resume Safety Suite (§4.4.5)', async (suite) => {
+describe('▶ Migration Resume Safety Suite (§4.4.5)', () => {
   let mongod: MongoMemoryServer;
   let client: MongoClient;
   let sourceDb: Db;
   let destDb: Db;
 
-  suite.before(async () => {
+  before(async () => {
     mongod = await MongoMemoryServer.create();
     const uri = mongod.getUri();
     assertSafeTestDatabase(uri);
@@ -40,18 +40,18 @@ test('▶ Migration Resume Safety Suite (§4.4.5)', async (suite) => {
     destDb = client.db('oxiro');
   });
 
-  suite.after(async () => {
+  after(async () => {
     await client.close();
     await mongod.stop();
   });
 
-  suite.beforeEach(async () => {
+  beforeEach(async () => {
     await sourceDb.collection('contacts').deleteMany({});
     await destDb.collection('contacts').deleteMany({});
     await destDb.collection(LEDGER_COLLECTION).deleteMany({});
   });
 
-  await suite.test('Test 1: Interrupted Writes Reconciliation (50/100 pre-migrated)', async () => {
+  test('Test 1: Interrupted Writes Reconciliation (50/100 pre-migrated)', async () => {
     const totalDocs = 100;
     const sourceDocs = [];
     for (let i = 0; i < totalDocs; i++) {
@@ -97,7 +97,7 @@ test('▶ Migration Resume Safety Suite (§4.4.5)', async (suite) => {
     assert.equal(finalLedgerCount, 100);
   });
 
-  await suite.test('Test 2: Independent Destination Write (Unexplained Divergence Halts)', async () => {
+  test('Test 2: Independent Destination Write (Unexplained Divergence Halts)', async () => {
     const docId = new ObjectId();
     await sourceDb.collection('contacts').insertOne({
       _id: docId,
@@ -119,7 +119,7 @@ test('▶ Migration Resume Safety Suite (§4.4.5)', async (suite) => {
     );
   });
 
-  await suite.test('Test 3: Missing Lineage with Matching Content (Safe Lineage Repair)', async () => {
+  test('Test 3: Missing Lineage with Matching Content (Safe Lineage Repair)', async () => {
     const docId = new ObjectId();
     const doc = {
       _id: docId,
@@ -141,7 +141,7 @@ test('▶ Migration Resume Safety Suite (§4.4.5)', async (suite) => {
     assert.equal(ledgerEntry.sourceDocHash, computeDocHash(doc));
   });
 
-  await suite.test('Test 4: Stale Lineage with Content Divergence (Halts Immediately)', async () => {
+  test('Test 4: Stale Lineage with Content Divergence (Halts Immediately)', async () => {
     const docId = new ObjectId();
     const sourceDoc = { _id: docId, phone: '+15554445555', status: 'ACTIVE' };
     const destDoc = { _id: docId, phone: '+15554445555', status: 'INACTIVE' };
@@ -168,7 +168,7 @@ test('▶ Migration Resume Safety Suite (§4.4.5)', async (suite) => {
     );
   });
 
-  await suite.test('Test 5: Immutable _id and BSON Type Integrity (Type Difference Halts)', async () => {
+  test('Test 5: Immutable _id and BSON Type Integrity (Type Difference Halts)', async () => {
     // Source has String "1001", Destination has Int32(1001)
     await sourceDb.collection('contacts').insertOne({
       _id: '1001',
