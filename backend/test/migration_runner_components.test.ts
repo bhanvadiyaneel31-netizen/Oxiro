@@ -216,14 +216,42 @@ test('▶ Migration Runner Components & Cryptographic Verification Suite', async
     await provisionArchiveCollections(db);
 
     // Negative check 1: if pre-existing archive collection is NOT empty, it must fail with clear error
-    await db.collection('archived_whatsappaccounts').insertOne({ dummy: 1 });
+    const testDoc = {
+      _id: new ObjectId(),
+      tenantId: new ObjectId(),
+      wabaId: 'test_waba_val',
+      name: 'Test Account',
+      status: 'CONNECTED',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      _archivedAt: new Date(),
+      _archiveReason: 'VALIDATION_TEST',
+      _migratedFromDatabase: 'test',
+      _originalTenantId: new ObjectId(),
+      _permanentOwnerTenantId: new ObjectId(),
+    };
+    await db.collection('archived_whatsappaccounts').insertOne(testDoc);
     await assert.rejects(
       async () => {
         await provisionArchiveCollections(db);
       },
       /Pre-existing archive collection 'archived_whatsappaccounts' is not empty/
     );
-    await db.collection('archived_whatsappaccounts').deleteOne({ dummy: 1 });
+    await db.collection('archived_whatsappaccounts').deleteOne({ _id: testDoc._id });
+
+    // Negative check 2: if pre-existing archive collection has invalid/unexpected schema, it must fail
+    await db.collection('archived_whatsappnumbers').drop();
+    await db.createCollection('archived_whatsappnumbers', {
+      validator: { $jsonSchema: { bsonType: 'object', required: ['wrongField'] } },
+    });
+    await assert.rejects(
+      async () => {
+        await provisionArchiveCollections(db);
+      },
+      /Pre-existing archive collection 'archived_whatsappnumbers' has invalid or unexpected validator schema/
+    );
+    await db.collection('archived_whatsappnumbers').drop();
+    await provisionArchiveCollections(db);
 
     // Assert zero persistent documents left
     const accCount = await db.collection('archived_whatsappaccounts').countDocuments({});

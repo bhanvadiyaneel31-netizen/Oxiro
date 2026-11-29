@@ -618,22 +618,50 @@ export const ARCHIVE_NUMBER_VALIDATOR = {
  */
 export async function provisionArchiveCollections(destDb: Db): Promise<void> {
   const existingColls = await destDb.listCollections().toArray();
-  const existingNames = new Set(existingColls.map(c => c.name));
+  const existingMap = new Map(existingColls.map((c: any) => [c.name, c]));
 
-  if (!existingNames.has('archived_whatsappaccounts')) {
-    await destDb.createCollection('archived_whatsappaccounts', {
-      validator: ARCHIVE_ACCOUNT_VALIDATOR,
-      validationLevel: 'strict',
-      validationAction: 'error',
-    });
-  }
+  const collDefs = [
+    { name: 'archived_whatsappaccounts', validator: ARCHIVE_ACCOUNT_VALIDATOR },
+    { name: 'archived_whatsappnumbers', validator: ARCHIVE_NUMBER_VALIDATOR },
+  ];
 
-  if (!existingNames.has('archived_whatsappnumbers')) {
-    await destDb.createCollection('archived_whatsappnumbers', {
-      validator: ARCHIVE_NUMBER_VALIDATOR,
-      validationLevel: 'strict',
-      validationAction: 'error',
-    });
+  for (const def of collDefs) {
+    const existing: any = existingMap.get(def.name);
+    if (!existing) {
+      await destDb.createCollection(def.name, {
+        validator: def.validator,
+        validationLevel: 'strict',
+        validationAction: 'error',
+      });
+      continue;
+    }
+
+    // Collection exists: verify it is empty
+    const count = await destDb.collection(def.name).countDocuments({});
+    if (count > 0) {
+      throw new Error(
+        `Pre-existing archive collection '${def.name}' is not empty (${count} documents found). ` +
+        `Halting to prevent unsafe state or data corruption. Archive collections must be empty before migration.`
+      );
+    }
+
+    // Verify validator schema
+    const actualValidator = existing.options?.validator;
+    const actualSchema = actualValidator?.$jsonSchema || actualValidator;
+    const expectedSchema = def.validator.$jsonSchema;
+    const schemasMatch =
+      JSON.stringify(actualSchema) === JSON.stringify(expectedSchema) ||
+      (actualSchema &&
+        actualSchema.bsonType === 'object' &&
+        Array.isArray(actualSchema.required) &&
+        expectedSchema.required.every((r: string) => actualSchema.required.includes(r)));
+
+    if (!schemasMatch) {
+      throw new Error(
+        `Pre-existing archive collection '${def.name}' has invalid or unexpected validator schema. ` +
+        `Halting. Expected validator with strict JSON schema.`
+      );
+    }
   }
 }
 
