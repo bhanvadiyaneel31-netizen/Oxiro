@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import multer from 'multer';
 import {
   listContacts,
   createContact,
@@ -10,11 +11,24 @@ import {
   getDuplicateContacts,
   listContactFollowUps,
   createContactFollowUp,
+  importContacts,
+  downloadImportTemplate,
+  exportContactsCsv,
+  importGoogleContactsCsv,
+  getGoogleSyncStatus,
+  getGoogleAuthUrl,
+  disconnectGoogleSync,
 } from '../controllers/contact.controller';
 import { getContactOrders } from '../controllers/order.controller';
 import { getCustomer360, getCustomerTimeline } from '../controllers/customer.controller';
 
 const router = Router();
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 15 * 1024 * 1024, // 15MB limit
+  },
+});
 
 /**
  * Route: GET /api/contacts
@@ -27,6 +41,48 @@ router.get('/', listContacts);
  * Creates a new contact with phone normalization and consent audit.
  */
 router.post('/', createContact);
+
+/**
+ * Route: POST /api/contacts/import
+ * Imports contacts from uploaded CSV or Excel file.
+ */
+router.post('/import', upload.single('file'), importContacts);
+
+/**
+ * Route: GET /api/contacts/import/template
+ * Downloads prefilled Excel or CSV contact template.
+ */
+router.get('/import/template', downloadImportTemplate);
+
+/**
+ * Route: GET /api/contacts/export
+ * Exports contacts matching current query filters or selection to CSV.
+ */
+router.get('/export', exportContactsCsv);
+
+/**
+ * Route: POST /api/contacts/sync/google-csv
+ * Imports contacts from Google Contacts CSV export file.
+ */
+router.post('/sync/google-csv', upload.single('file'), importGoogleContactsCsv);
+
+/**
+ * Route: GET /api/contacts/sync/google/status
+ * Retrieves Google Sync connection status for workspace.
+ */
+router.get('/sync/google/status', getGoogleSyncStatus);
+
+/**
+ * Route: GET /api/contacts/sync/google/auth-url
+ * Returns Google OAuth authorization URL.
+ */
+router.get('/sync/google/auth-url', getGoogleAuthUrl);
+
+/**
+ * Route: POST /api/contacts/sync/google/disconnect
+ * Disconnects Google integration for workspace.
+ */
+router.post('/sync/google/disconnect', disconnectGoogleSync);
 
 /**
  * Route: GET /api/contacts/duplicates

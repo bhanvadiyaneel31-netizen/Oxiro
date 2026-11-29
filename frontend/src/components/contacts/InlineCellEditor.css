@@ -1,0 +1,266 @@
+/* Inline Cell Editor - Dark Theme & Spreadsheet-Style Active Cell */
+
+.inline-editable-cell {
+  position: relative;
+  user-select: text;
+  cursor: cell;
+  transition: background-color 100ms ease, box-shadow 100ms ease;
+}
+
+.inline-editable-cell:hover:not(.is-editing) {
+  background-color: rgba(255, 255, 255, 0.04);
+}
+
+/* Active Editing Cell State */
+.inline-editable-cell.is-editing {
+  background-color: #121622 !important;
+  box-shadow: inset 0 0 0 1.5px #10b981, 0 2px 8px rgba(0, 0, 0, 0.4);
+  padding: 2px 6px !important;
+  z-index: 5;
+}
+
+.cell-content-wrapper {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+}
+
+.inline-editor-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 28px;
+}
+
+/* Saving Indicator */
+.inline-editor-saving-indicator {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #10b981;
+  pointer-events: none;
+  z-index: 10;
+}
+
+/* Inputs & Selects */
+.inline-text-editor,
+.inline-select-editor {
+  width: 100%;
+  display: flex;
+  align-items: center;
+}
+
+.inline-input {
+  width: 100%;
+  height: 28px;
+  background-color: #0d1017;
+  border: 1px solid #232938;
+  border-radius: 5px;
+  color: #f8fafc;
+  font-size: 0.8125rem;
+  padding: 2px 8px;
+  outline: none;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.inline-input:focus {
+  border-color: #10b981;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.25);
+  background-color: #111520;
+}
+
+.inline-input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Phone Editor */
+.inline-phone-editor {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+
+.inline-dial-select {
+  height: 28px;
+  max-width: 82px;
+  background-color: #0d1017;
+  border: 1px solid #232938;
+  border-radius: 5px;
+  color: #f1f5f9;
+  font-size: 0.75rem;
+  padding: 0 4px;
+  outline: none;
+  cursor: pointer;
+}
+
+.inline-dial-select:focus {
+  border-color: #10b981;
+}
+
+.inline-phone-input {
+  flex: 1;
+  min-width: 90px;
+}
+
+/* Select Editors (Stage / Assigned Agent) */
+.inline-select {
+  width: 100%;
+  height: 28px;
+  background-color: #0d1017;
+  border: 1px solid #232938;
+  border-radius: 5px;
+  color: #f8fafc;
+  font-size: 0.8125rem;
+  padding: 2px 6px;
+  outline: none;
+  cursor: pointer;
+}
+
+.inline-select:focus {
+  border-color: #10b981;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.25);
+}
+
+/* Tags Editor */
+.inline-tags-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 2px 0;
+}
+
+.inline-tags-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 48px;
+  overflow-y: auto;
+}
+
+.inline-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background-color: #1e2433;
+  border: 1px solid #2d374d;
+  color: #38bdf8;
+  font-size: 0.725rem;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.btn-inline-remove-tag {
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  cursor: pointer;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 2px;
+}
+
+.btn-inline-remove-tag:hover {
+  color: #ef4444;
+}
+
+.inline-tag-input-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.inline-tag-input {
+  flex: 1;
+  min-width: 70px;
+  height: 24px;
+  background-color: #0d1017;
+  border: 1px solid #232938;
+  border-radius: 4px;
+  color: #f8fafc;
+  font-size: 0.75rem;
+  padding: 1px 6px;
+  outline: none;
+}
+
+.inline-tag-input:focus {
+  border-color: #10b981;
+}
+
+.inline-tag-quick-select {
+  height: 24px;
+  background-color: #1a202c;
+  border: 1px solid #2d3748;
+  color: #a0aec0;
+  font-size: 0.7rem;
+  border-radius: 4px;
+  padding: 0 4px;
+  cursor: pointer;
+}
+
+.btn-inline-action {
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  cursor: pointer;
+  border: none;
+  transition: all 100ms ease;
+}
+
+.btn-inline-save {
+  background-color: #10b981;
+  color: #ffffff;
+}
+
+.btn-inline-save:hover:not(:disabled) {
+  background-color: #059669;
+}
+
+.btn-inline-cancel {
+  background-color: #272d3d;
+  color: #94a3b8;
+}
+
+.btn-inline-cancel:hover:not(:disabled) {
+  background-color: #374151;
+  color: #f3f4f6;
+}
+
+/* Validation Error Tooltip */
+.inline-editor-error-tooltip {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 0;
+  background-color: #7f1d1d;
+  border: 1px solid #ef4444;
+  color: #fecaca;
+  font-size: 0.725rem;
+  padding: 3px 8px;
+  border-radius: 4px;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  z-index: 100;
+  pointer-events: none;
+  animation: tooltipFadeIn 120ms ease;
+}
+
+@keyframes tooltipFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+

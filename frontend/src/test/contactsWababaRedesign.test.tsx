@@ -125,7 +125,7 @@ describe('Contacts & Leads Wababa Redesign', () => {
     });
 
     // Header elements
-    expect(screen.getByText('Contacts / Leads')).toBeInTheDocument();
+    expect(screen.getByText('Leads')).toBeInTheDocument();
     expect(screen.getByText('Import / Sync')).toBeInTheDocument();
     expect(screen.getByTestId('btn-add-contact')).toBeInTheDocument();
 
@@ -243,15 +243,29 @@ describe('Contacts & Leads Wababa Redesign', () => {
       expect(screen.getByTestId('bulk-actions-bar')).toHaveTextContent(/2\s*contacts selected/i);
     });
 
-    // Execute bulk stage change
-    const bulkStageSelect = screen.getByDisplayValue('Change Stage...');
-    fireEvent.change(bulkStageSelect, { target: { value: 'CLIENT' } });
+    // Execute bulk stage change via Edit field
+    const editFieldBtn = screen.getByTestId('bulk-action-edit-field');
+    fireEvent.click(editFieldBtn);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('bulk-edit-field-modal')).toBeInTheDocument();
+    });
+
+    const fieldSelect = screen.getByTestId('bulk-edit-field-select');
+    fireEvent.change(fieldSelect, { target: { value: 'stage' } });
+
+    const stageValueSelect = screen.getByTestId('bulk-edit-value-stage');
+    fireEvent.change(stageValueSelect, { target: { value: 'CLIENT' } });
+
+    const submitBtn = screen.getByTestId('bulk-edit-field-submit');
+    fireEvent.click(submitBtn);
 
     await waitFor(() => {
       expect(api.contacts.bulkOperation).toHaveBeenCalledWith({
-        action: 'updateStage',
+        action: 'editField',
+        selectAllMatching: false,
         contactIds: ['c1', 'c2'],
-        payload: { stage: 'CLIENT' },
+        payload: { fieldName: 'stage', value: 'CLIENT' },
       });
     });
   });
@@ -315,7 +329,7 @@ describe('Contacts & Leads Wababa Redesign', () => {
 
   it('renders exactly four distinct row actions per contact with no duplicate pencil buttons', async () => {
     const onNavigateMock = vi.fn();
-    const { container } = render(<ContactsView onNavigate={onNavigateMock} />);
+    render(<ContactsView onNavigate={onNavigateMock} />);
 
     await waitFor(() => {
       expect(screen.getByTestId('contact-row-c1')).toBeInTheDocument();
@@ -494,8 +508,8 @@ describe('Contacts & Leads Wababa Redesign', () => {
     // Left elements
     const headerLeft = header?.querySelector('.contacts-header-left');
     expect(headerLeft).toBeInTheDocument();
-    expect(headerLeft).toHaveTextContent('Contacts / Leads');
-    expect(headerLeft?.querySelector('.contacts-total-pill')).toHaveTextContent('2');
+    expect(headerLeft).toHaveTextContent('Leads');
+    expect(headerLeft?.querySelector('.contacts-total-pill')).toHaveTextContent('2 contacts');
 
     // Compact view switcher is within header left
     expect(screen.getByTestId('tab-directory')).toBeInTheDocument();
@@ -590,6 +604,301 @@ describe('Contacts & Leads Wababa Redesign', () => {
       fireEvent.click(screen.getByTestId('tag-all-contacts'));
       expect(screen.getByTestId('tag-all-contacts')).toHaveClass('active');
       expect(screen.getByTestId('tag-item-vip')).not.toHaveClass('active');
+    });
+  });
+
+  it('handles Search Contacts with debounced input and clear button', async () => {
+    render(<ContactsView />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('input-search-contacts')).toBeInTheDocument();
+    });
+
+    const searchInput = screen.getByTestId('input-search-contacts') as HTMLInputElement;
+    fireEvent.change(searchInput, { target: { value: 'Aarav' } });
+    expect(searchInput.value).toBe('Aarav');
+
+    await waitFor(() => {
+      expect(api.contacts.listContacts).toHaveBeenCalledWith(
+        expect.objectContaining({ search: 'Aarav' })
+      );
+    });
+
+    // Clear button appears and works
+    const clearBtn = screen.getByTitle('Clear search');
+    expect(clearBtn).toBeInTheDocument();
+    fireEvent.click(clearBtn);
+    expect(searchInput.value).toBe('');
+
+    await waitFor(() => {
+      expect(api.contacts.listContacts).toHaveBeenCalledWith(
+        expect.objectContaining({ search: undefined })
+      );
+    });
+  });
+
+  it('handles Filter by Tag dropdown with search, multi-tag checkboxes, and Apply/Clear', async () => {
+    render(<ContactsView />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('toolbar-filter-tag-trigger')).toBeInTheDocument();
+    });
+
+    const tagTrigger = screen.getByTestId('toolbar-filter-tag-trigger');
+    expect(tagTrigger).toHaveTextContent('Filter by tag');
+
+    // Open popover
+    fireEvent.click(tagTrigger);
+    expect(screen.getByRole('dialog', { name: 'Filter by tag popover' })).toBeInTheDocument();
+
+    // Check tags: vip and enterprise
+    const vipCheckbox = screen.getByLabelText(/vip/i);
+    const enterpriseCheckbox = screen.getByLabelText(/enterprise/i);
+
+    fireEvent.click(vipCheckbox);
+    fireEvent.click(enterpriseCheckbox);
+
+    // Apply
+    const applyBtn = screen.getByText('Apply');
+    fireEvent.click(applyBtn);
+
+    await waitFor(() => {
+      expect(api.contacts.listContacts).toHaveBeenCalledWith(
+        expect.objectContaining({ tags: ['vip', 'enterprise'] })
+      );
+    });
+    expect(tagTrigger).toHaveTextContent('Tags (2)');
+
+    // Reopen and click Clear
+    fireEvent.click(tagTrigger);
+    const clearBtn = screen.getByText('Clear');
+    fireEvent.click(clearBtn);
+
+    await waitFor(() => {
+      expect(api.contacts.listContacts).toHaveBeenCalledWith(
+        expect.objectContaining({ tags: undefined })
+      );
+    });
+  });
+
+  it('handles More Filters popover with Date range validation and Tag status', async () => {
+    render(<ContactsView />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('btn-more-filters')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTestId('btn-more-filters'));
+    expect(screen.getByRole('dialog', { name: 'More filters popover' })).toBeInTheDocument();
+
+    // Set invalid date range: End date before Start date
+    const dateInputs = screen.getAllByPlaceholderText('dd/mm/yyyy');
+    expect(dateInputs.length).toBe(2);
+    const fromInput = dateInputs[0];
+    const toInput = dateInputs[1];
+
+    fireEvent.change(fromInput, { target: { value: '2026-05-10' } });
+    fireEvent.change(toInput, { target: { value: '2026-05-01' } });
+
+    // Validation error displays
+    expect(screen.getByText('End date cannot be earlier than start date')).toBeInTheDocument();
+    const applyBtn = screen.getByText('Apply Filters');
+    expect(applyBtn).toBeDisabled();
+
+    // Fix date range
+    fireEvent.change(toInput, { target: { value: '2026-05-20' } });
+    expect(screen.queryByText('End date cannot be earlier than start date')).not.toBeInTheDocument();
+    expect(applyBtn).not.toBeDisabled();
+
+    // Set Tag Status to TAGGED
+    const tagStatusSelect = screen.getByDisplayValue('Any tag status');
+    fireEvent.change(tagStatusSelect, { target: { value: 'TAGGED' } });
+
+    // Apply
+    fireEvent.click(applyBtn);
+
+    await waitFor(() => {
+      expect(api.contacts.listContacts).toHaveBeenCalledWith(
+        expect.objectContaining({
+          startDate: '2026-05-10',
+          endDate: '2026-05-20',
+          tagStatus: 'TAGGED',
+        })
+      );
+    });
+  });
+
+  it('handles all 6 follow-up options in All Follow-ups dropdown', async () => {
+    render(<ContactsView />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('toolbar-filter-followup-trigger')).toBeInTheDocument();
+    });
+
+    const trigger = screen.getByTestId('toolbar-filter-followup-trigger');
+    expect(trigger).toHaveTextContent('All follow-ups');
+
+    // 1. Overdue
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('button', { name: 'Overdue' }));
+    await waitFor(() => {
+      expect(api.contacts.listContacts).toHaveBeenCalledWith(
+        expect.objectContaining({ followUp: 'OVERDUE' })
+      );
+    });
+    expect(trigger).toHaveTextContent('Overdue');
+
+    // 2. Due today
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('button', { name: 'Due today' }));
+    await waitFor(() => {
+      expect(api.contacts.listContacts).toHaveBeenCalledWith(
+        expect.objectContaining({ followUp: 'DUE_TODAY' })
+      );
+    });
+    expect(trigger).toHaveTextContent('Due today');
+
+    // 3. Due tomorrow
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('button', { name: 'Due tomorrow' }));
+    await waitFor(() => {
+      expect(api.contacts.listContacts).toHaveBeenCalledWith(
+        expect.objectContaining({ followUp: 'DUE_TOMORROW' })
+      );
+    });
+    expect(trigger).toHaveTextContent('Due tomorrow');
+
+    // 4. This week
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('button', { name: 'This week' }));
+    await waitFor(() => {
+      expect(api.contacts.listContacts).toHaveBeenCalledWith(
+        expect.objectContaining({ followUp: 'THIS_WEEK' })
+      );
+    });
+    expect(trigger).toHaveTextContent('This week');
+
+    // 5. No follow-up
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('button', { name: 'No follow-up' }));
+    await waitFor(() => {
+      expect(api.contacts.listContacts).toHaveBeenCalledWith(
+        expect.objectContaining({ followUp: 'NO_FOLLOWUP' })
+      );
+    });
+    expect(trigger).toHaveTextContent('No follow-up');
+
+    // 6. Reset to All follow-ups
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('button', { name: 'All follow-ups' }));
+    await waitFor(() => {
+      expect(api.contacts.listContacts).toHaveBeenCalledWith(
+        expect.objectContaining({ followUp: undefined })
+      );
+    });
+    expect(trigger).toHaveTextContent('All follow-ups');
+  });
+
+  it('handles all 3 Font options and scales table text size consistently', async () => {
+    const { container } = render(<ContactsView />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('select-font-density-trigger')).toBeInTheDocument();
+    });
+
+    const trigger = screen.getByTestId('select-font-density-trigger');
+    const tableContainer = container.querySelector('.table-container');
+    expect(trigger).toHaveTextContent('Font: Default');
+    expect(tableContainer).toHaveClass('font-default');
+
+    // Change to Small
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('button', { name: 'Small' }));
+    expect(trigger).toHaveTextContent('Font: Small');
+    expect(tableContainer).toHaveClass('font-small');
+
+    // Change to Large
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('button', { name: 'Large' }));
+    expect(trigger).toHaveTextContent('Font: Large');
+    expect(tableContainer).toHaveClass('font-large');
+
+    // Return to Default — Medium
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('button', { name: 'Default — Medium' }));
+    expect(trigger).toHaveTextContent('Font: Default');
+    expect(tableContainer).toHaveClass('font-default');
+  });
+
+  it('handles all 4 Rows per page options (100, 500, 1000, All rows)', async () => {
+    render(<ContactsView />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('select-rows-per-page-trigger')).toBeInTheDocument();
+    });
+
+    const trigger = screen.getByTestId('select-rows-per-page-trigger');
+    expect(trigger).toHaveTextContent('100 rows');
+
+    // 500 rows
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('button', { name: '500 rows' }));
+    await waitFor(() => {
+      expect(api.contacts.listContacts).toHaveBeenCalledWith(
+        expect.objectContaining({ limit: 500 })
+      );
+    });
+    expect(trigger).toHaveTextContent('500 rows');
+
+    // 1000 rows
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('button', { name: '1000 rows' }));
+    await waitFor(() => {
+      expect(api.contacts.listContacts).toHaveBeenCalledWith(
+        expect.objectContaining({ limit: 1000 })
+      );
+    });
+    expect(trigger).toHaveTextContent('1000 rows');
+
+    // All rows
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('button', { name: 'All rows' }));
+    await waitFor(() => {
+      expect(api.contacts.listContacts).toHaveBeenCalledWith(
+        expect.objectContaining({ limit: 5000 })
+      );
+    });
+    expect(trigger).toHaveTextContent('All rows');
+  });
+
+  it('combines multiple active filters seamlessly in query', async () => {
+    render(<ContactsView />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('input-search-contacts')).toBeInTheDocument();
+    });
+
+    // 1. Search
+    fireEvent.change(screen.getByTestId('input-search-contacts'), {
+      target: { value: 'Tech' },
+    });
+
+    // 2. Follow-up
+    fireEvent.click(screen.getByTestId('toolbar-filter-followup-trigger'));
+    fireEvent.click(screen.getByRole('button', { name: 'Overdue' }));
+
+    // 3. Rows
+    fireEvent.click(screen.getByTestId('select-rows-per-page-trigger'));
+    fireEvent.click(screen.getByRole('button', { name: '500 rows' }));
+
+    await waitFor(() => {
+      expect(api.contacts.listContacts).toHaveBeenCalledWith(
+        expect.objectContaining({
+          search: 'Tech',
+          followUp: 'OVERDUE',
+          limit: 500,
+        })
+      );
     });
   });
 });

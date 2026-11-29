@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import express, { Request, Response, NextFunction } from 'express';
 import dotenv from 'dotenv';
 import cors from 'cors';
@@ -28,16 +29,57 @@ import { logger } from './utils/logger';
 import mongoose from 'mongoose';
 import { connectDatabase, disconnectDatabase, verifyTransactionTopology, getDatabaseStatus } from './config/database';
 import { getRedisClient, ensureAllRedisResourcesReady, closeRedis, isRedisConnected, getRedisStatus } from './config/redis';
-import { getOutboundQueue, closeOutboundQueue } from './queues/outbound.queue';
-import { getOutboundWorker, closeOutboundWorker } from './workers/outbound.worker';
-import { getCampaignSchedulerQueue, closeCampaignSchedulerQueue } from './queues/campaignScheduler.queue';
-import { getCampaignSchedulerWorker, closeCampaignSchedulerWorker } from './workers/campaignScheduler.worker';
-import { campaignSchedulerService } from './services/campaign/campaignScheduler.service';
-import { whatsappAccountHealthService } from './services/security/whatsappAccountHealth.service';
-import { webhookReconciliationService } from './services/webhook/webhookReconciliation.service';
-import { campaignReconciliationService } from './services/campaign/campaignReconciliation.service';
 import { validateEnvironment } from './config/env';
 import { ensureTemplateIndexes } from './models/Template';
+
+// Lazy dynamic worker & queue cleanup handler
+let cleanupWorkersAndQueues: (() => Promise<void>) | null = null;
+
+const initializeBackgroundWorkers = async (): Promise<void> => {
+  const [
+    { getOutboundWorker, closeOutboundWorker },
+    { getOutboundQueue, closeOutboundQueue },
+    { getCampaignSchedulerWorker, closeCampaignSchedulerWorker },
+    { getCampaignSchedulerQueue, closeCampaignSchedulerQueue },
+    { campaignSchedulerService },
+    { whatsappAccountHealthService },
+    { webhookReconciliationService },
+    { campaignReconciliationService },
+  ] = await Promise.all([
+    import('./workers/outbound.worker'),
+    import('./queues/outbound.queue'),
+    import('./workers/campaignScheduler.worker'),
+    import('./queues/campaignScheduler.queue'),
+    import('./services/campaign/campaignScheduler.service'),
+    import('./services/security/whatsappAccountHealth.service'),
+    import('./services/webhook/webhookReconciliation.service'),
+    import('./services/campaign/campaignReconciliation.service'),
+  ]);
+
+  getOutboundWorker();
+  getCampaignSchedulerWorker();
+  campaignSchedulerService.start();
+  whatsappAccountHealthService.startPeriodicSweep();
+  webhookReconciliationService.startPeriodicSweeper(30000);
+  campaignReconciliationService.startPeriodicSweeper(60000, 10);
+
+  cleanupWorkersAndQueues = async () => {
+    try {
+      campaignReconciliationService.stopPeriodicSweeper();
+      webhookReconciliationService.stopPeriodicSweeper();
+      whatsappAccountHealthService.stopPeriodicSweep();
+      await campaignSchedulerService.stop();
+    } catch (e) {
+      logger.error('⚠️ [WORKERS] Error stopping sweepers:', e);
+    }
+    await Promise.allSettled([
+      closeCampaignSchedulerWorker(1500),
+      closeCampaignSchedulerQueue(1500),
+      closeOutboundWorker(1500),
+      closeOutboundQueue(1500),
+    ]);
+  };
+};
 
 
 // 1. Initialize environment variables from .env
@@ -97,7 +139,7 @@ app.get('/api/health/liveness', livenessHandler);
 const readinessHandler = async (_req: Request, res: Response) => {
   const dbStatus = getDatabaseStatus();
   const redisStatus = getRedisStatus();
-  const isReady = dbStatus.connected && (process.env.NODE_ENV !== 'production' || redisStatus.connected);
+  const isReady = isServerReady && dbStatus.connected && (process.env.NODE_ENV !== 'production' || redisStatus.connected);
 
   const statusCode = isReady ? 200 : 503;
   res.status(statusCode).json({
@@ -280,14 +322,21 @@ export const listenWithRetry = (
 const startServer = async () => {
   const bootStartTime = Date.now();
   const getElapsed = () => `+${Date.now() - bootStartTime}ms`;
+  console.log(`[BOOT] 🚀 Starting Oxiro backend initialization (PID: ${process.pid})...`);
 
   try {
     // 1. Enforce strict cryptographic secrets and configuration validation
-    logger.info(`[STARTUP 1/5] (${getElapsed()}) Loading environment and validating configuration...`);
+    logger.info(`[BOOT 1/5] (${getElapsed()}) Loading environment and validating configuration...`);
     validateEnvironment();
 
-    // 2. Concurrently initialize Database and Redis connections
-    logger.info(`[STARTUP 2/5] (${getElapsed()}) Initializing database and Redis connections concurrently...`);
+    // 2. Early HTTP listener binding so /health/live responds immediately
+    const targetPort = parseInt(String(PORT), 10) || 5001;
+    logger.info(`[BOOT 2/5] (${getElapsed()}) Binding HTTP listener on port ${targetPort}...`);
+    server = await listenWithRetry(app, targetPort);
+    logger.info(`✅ [HTTP] (${getElapsed()}) HTTP listener active on port ${targetPort} (PID: ${process.pid})`);
+
+    // 3. Concurrently initialize Database and Redis connections
+    logger.info(`[BOOT 3/5] (${getElapsed()}) Initializing database and Redis connections concurrently...`);
 
     const [dbResult, redisResult] = await Promise.allSettled([
       (async () => {
@@ -317,19 +366,16 @@ const startServer = async () => {
 
       (async () => {
         const redisStart = Date.now();
-        logger.info(`🔴 [REDIS] (${getElapsed()}) Connecting to Redis and BullMQ queues...`);
+        logger.info(`🔴 [REDIS] (${getElapsed()}) Connecting to Redis...`);
         const redisTimeoutMs = Number(process.env.REDIS_TIMEOUT_MS) || 3000;
-        await ensureAllRedisResourcesReady(
-          [getOutboundQueue(), getCampaignSchedulerQueue()],
-          redisTimeoutMs
-        );
-        logger.info(`✅ [REDIS] (${getElapsed()}) Redis client and BullMQ queues verified ready in ${Date.now() - redisStart}ms`);
+        await ensureAllRedisResourcesReady([], redisTimeoutMs);
+        logger.info(`✅ [REDIS] (${getElapsed()}) Redis client verified ready in ${Date.now() - redisStart}ms`);
       })(),
     ]);
 
     // Check DB status - database is strictly required
     if (dbResult.status === 'rejected') {
-      logger.error(`❌ [STARTUP] Fatal MongoDB connection failure: ${dbResult.reason?.message || dbResult.reason}`);
+      logger.error(`❌ [BOOT] Fatal MongoDB connection failure: ${dbResult.reason?.message || dbResult.reason}`);
       throw dbResult.reason;
     }
 
@@ -343,29 +389,20 @@ const startServer = async () => {
       logger.warn(`⚠️ [REDIS] (${getElapsed()}) Redis is unavailable (${redisErr.message}). Operating in degraded mode (queues paused).`);
     }
 
-    // 3. Activate background workers and sweepers (non-blocking)
-    logger.info(`[STARTUP 3/5] (${getElapsed()}) Configuring background workers and sweepers...`);
+    // 4. Activate background workers and sweepers (lazy dynamic loading)
+    logger.info(`[BOOT 4/5] (${getElapsed()}) Configuring background workers and sweepers...`);
     if (redisReady) {
-      getOutboundWorker();
-      getCampaignSchedulerWorker();
-      campaignSchedulerService.start();
-      whatsappAccountHealthService.startPeriodicSweep();
-      webhookReconciliationService.startPeriodicSweeper(30000);
-      campaignReconciliationService.startPeriodicSweeper(60000, 10);
+      await initializeBackgroundWorkers();
       logger.info(`👷 [WORKERS] (${getElapsed()}) Background workers and reconciliation sweepers started`);
     } else {
       logger.warn(`⚠️ [WORKERS] (${getElapsed()}) Queue workers skipped because Redis is offline`);
     }
 
-    // 4. Start HTTP server with bounded port conflict recovery
-    const targetPort = parseInt(String(PORT), 10) || 5001;
-    logger.info(`[STARTUP 4/5] (${getElapsed()}) Binding HTTP server on port ${targetPort}...`);
-    server = await listenWithRetry(app, targetPort);
     isServerReady = true;
 
     // 5. Final startup confirmation
     const totalBootTime = Date.now() - bootStartTime;
-    logger.info(`[STARTUP 5/5] (🎉 ${totalBootTime}ms) Startup complete! Server listening on port ${targetPort}`);
+    logger.info(`[BOOT 5/5] (🎉 ${totalBootTime}ms) Startup complete! Server listening on port ${targetPort}`);
     logger.info(`🚀 [HTTP] Oxiro WhatsApp SaaS Backend running on http://localhost:${targetPort}`);
     logger.info(`📡 [HTTP] Webhook URL: http://localhost:${targetPort}/webhooks/whatsapp`);
     logger.info(`🔒 [HTTP] Verify Token configured: ${process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN ? 'YES' : 'NO (WARNING: Missing WHATSAPP_WEBHOOK_VERIFY_TOKEN)'}`);
@@ -380,16 +417,9 @@ const startServer = async () => {
         }
         await new Promise<void>((resolve) => server!.close(() => resolve()));
       }
-      campaignReconciliationService.stopPeriodicSweeper();
-      webhookReconciliationService.stopPeriodicSweeper();
-      whatsappAccountHealthService.stopPeriodicSweep();
-      await campaignSchedulerService.stop();
-      await Promise.allSettled([
-        closeCampaignSchedulerWorker(1500),
-        closeCampaignSchedulerQueue(1500),
-        closeOutboundWorker(1500),
-        closeOutboundQueue(1500),
-      ]);
+      if (cleanupWorkersAndQueues) {
+        await cleanupWorkersAndQueues();
+      }
       await closeRedis(1500);
       await disconnectDatabase(1500);
     } catch (cleanupErr) {
@@ -440,28 +470,14 @@ const handleShutdown = async (
     }
   }
 
-  // 2. Stop sweepers
-  try {
-    campaignReconciliationService.stopPeriodicSweeper();
-    webhookReconciliationService.stopPeriodicSweeper();
-    whatsappAccountHealthService.stopPeriodicSweep();
-    await campaignSchedulerService.stop();
-    logger.info('✅ [WORKERS] Periodic sweepers stopped.');
-  } catch (sweeperErr) {
-    logger.error('⚠️ [SHUTDOWN] Error stopping sweepers:', sweeperErr);
-  }
-
-  // 3. Close BullMQ workers and queues
-  try {
-    await Promise.allSettled([
-      closeCampaignSchedulerWorker(1500),
-      closeCampaignSchedulerQueue(1500),
-      closeOutboundWorker(1500),
-      closeOutboundQueue(1500),
-    ]);
-    logger.info('✅ [WORKERS] BullMQ workers and queues closed.');
-  } catch (workerErr) {
-    logger.error('⚠️ [SHUTDOWN] Error closing workers/queues:', workerErr);
+  // 2. Stop sweepers and close BullMQ workers and queues
+  if (cleanupWorkersAndQueues) {
+    try {
+      await cleanupWorkersAndQueues();
+      logger.info('✅ [WORKERS] BullMQ workers, queues, and sweepers closed.');
+    } catch (workerErr) {
+      logger.error('⚠️ [SHUTDOWN] Error closing workers/queues:', workerErr);
+    }
   }
 
   // 4. Close Redis client

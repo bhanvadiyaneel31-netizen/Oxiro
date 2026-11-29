@@ -1,7 +1,10 @@
 import { Request, Response } from 'express';
 import { Types } from 'mongoose';
 import { Contact, ContactStage, IConsentHistoryEvent } from '../models/Contact';
+import { FollowUp } from '../models/FollowUp';
 import { contactDeduplicationService } from '../services/contact/contactDeduplication.service';
+import { contactImportExportService } from '../services/contact/contactImportExport.service';
+import { googleContactsSyncService } from '../services/contact/googleContactsSync.service';
 import { inboxEventsService } from '../services/inbox/inboxEvents.service';
 import { followUpService } from '../services/response/followUp.service';
 import { logger } from '../utils/logger';
@@ -28,65 +31,303 @@ const VALID_STAGES: ContactStage[] = [
 ];
 
 /**
+ * Shared Contact Query Filter Builder
+ * Guarantees 100% filter parity between listing, counting, and bulk multi-page operations.
+ * Strictly scopes all conditions to tenantId.
+ */
+export const buildContactQueryFilter = async (
+  tenantId: Types.ObjectId,
+  queryParams: any
+): Promise<{ filter: any; error?: string }> => {
+  const {
+    search,
+    stage,
+    status,
+    optedOut,
+    marketingConsent,
+    tag,
+    tags,
+    tagStatus,
+    assignedAgentId,
+    followUp,
+    startDate,
+    endDate,
+    dateField,
+    tzOffset,
+  } = queryParams || {};
+
+  const andConditions: any[] = [{ tenantId }];
+
+  // 1. Stage Filtering
+  if (stage && typeof stage === 'string' && stage.toUpperCase() !== 'ALL') {
+    const normStage = stage.toUpperCase();
+    if (VALID_STAGES.includes(normStage as ContactStage)) {
+      andConditions.push({ stage: normStage });
+    }
+  }
+
+  // 2. Status / Compliance Filtering (ACTIVE, INACTIVE, OPTED_OUT, ARCHIVED)
+  if (status && typeof status === 'string' && status.toUpperCase() !== 'ALL') {
+    const normStatus = status.toUpperCase();
+    if (normStatus === 'ACTIVE') {
+      andConditions.push({ $or: [{ status: 'ACTIVE' }, { status: { $exists: false } }] });
+    } else if (['INACTIVE', 'ARCHIVED'].includes(normStatus)) {
+      andConditions.push({ status: normStatus });
+    } else if (normStatus === 'OPTED_OUT') {
+      andConditions.push({ $or: [{ status: 'OPTED_OUT' }, { optedOut: true }] });
+    } else if (normStatus === 'OPTED_IN') {
+      andConditions.push({ optedOut: false });
+    } else if (VALID_STAGES.includes(normStatus as ContactStage) && !stage) {
+      andConditions.push({ stage: normStatus });
+    }
+  }
+
+  // 3. Opted-Out Explicit Filter
+  if (optedOut !== undefined && optedOut !== 'ALL') {
+    const isOptedOut = String(optedOut) === 'true' || optedOut === 'OPTED_OUT';
+    const isOptedIn = String(optedOut) === 'false' || optedOut === 'ACTIVE' || optedOut === 'OPTED_IN';
+    if (isOptedOut) {
+      andConditions.push({ optedOut: true });
+    } else if (isOptedIn) {
+      andConditions.push({ optedOut: false });
+    }
+  }
+
+  if (marketingConsent !== undefined && marketingConsent !== 'ALL') {
+    andConditions.push({ marketingConsent: String(marketingConsent) === 'true' });
+  }
+
+  // 4. Tag Filtering: ANY-match for multiple tags & case-insensitive matching
+  const requestedTags = new Set<string>();
+  if (tag && typeof tag === 'string' && tag.trim() && tag.toUpperCase() !== 'ALL') {
+    requestedTags.add(tag.trim());
+  }
+  if (tags) {
+    const tagList = Array.isArray(tags)
+      ? tags.map((t) => String(t).trim()).filter(Boolean)
+      : String(tags).split(',').map((t) => t.trim()).filter(Boolean);
+    tagList.forEach((t) => {
+      if (t.toUpperCase() !== 'ALL') {
+        requestedTags.add(t);
+      }
+    });
+  }
+
+  if (requestedTags.size > 0) {
+    const tagRegexes = Array.from(requestedTags).map(
+      (t) => new RegExp(`^${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i')
+    );
+    andConditions.push({ tags: { $in: tagRegexes } });
+  }
+
+  // 5. Tag Status Filtering (Tagged / Untagged)
+  if (tagStatus && typeof tagStatus === 'string' && tagStatus.toUpperCase() !== 'ALL') {
+    const normTagStatus = tagStatus.toUpperCase();
+    if (normTagStatus === 'TAGGED' || normTagStatus === 'HAS_TAGS') {
+      andConditions.push({ 'tags.0': { $exists: true } });
+    } else if (normTagStatus === 'UNTAGGED' || normTagStatus === 'NO_TAGS') {
+      andConditions.push({ $or: [{ tags: { $size: 0 } }, { tags: { $exists: false } }, { tags: null }] });
+    }
+  }
+
+  // 6. Date Range Filtering with Strict Validation
+  if (startDate || endDate) {
+    const targetDateField = (dateField === 'lastActivityAt' || dateField === 'updatedAt')
+      ? dateField
+      : 'createdAt';
+    const dateRange: any = {};
+
+    let parsedStart: Date | null = null;
+    let parsedEnd: Date | null = null;
+
+    if (startDate && typeof startDate === 'string') {
+      parsedStart = new Date(startDate);
+      if (isNaN(parsedStart.getTime())) {
+        return { filter: null, error: 'Invalid start date format.' };
+      }
+      if (startDate.length === 10) {
+        parsedStart.setUTCHours(0, 0, 0, 0);
+      }
+    }
+
+    if (endDate && typeof endDate === 'string') {
+      parsedEnd = new Date(endDate);
+      if (isNaN(parsedEnd.getTime())) {
+        return { filter: null, error: 'Invalid end date format.' };
+      }
+      if (endDate.length === 10) {
+        parsedEnd.setUTCHours(23, 59, 59, 999);
+      }
+    }
+
+    // Reject invalid range where startDate > endDate
+    if (parsedStart && parsedEnd && parsedStart.getTime() > parsedEnd.getTime()) {
+      return { filter: null, error: 'Start date cannot be after end date.' };
+    }
+
+    if (parsedStart) {
+      dateRange.$gte = parsedStart;
+    }
+    if (parsedEnd) {
+      dateRange.$lte = parsedEnd;
+    }
+
+    if (Object.keys(dateRange).length > 0) {
+      andConditions.push({ [targetDateField]: dateRange });
+    }
+  }
+
+  // 7. Follow-Up Filtering
+  if (followUp && typeof followUp === 'string' && followUp.toUpperCase() !== 'ALL') {
+    const normFollowUp = followUp.toUpperCase();
+    const now = new Date();
+    const maxTimeMS = 5000;
+    const tzOffsetMinutes = parseInt(tzOffset as string, 10) || 0;
+    const activeStatuses = ['PENDING', 'IN_PROGRESS', 'SNOOZED'];
+
+    if (normFollowUp === 'OVERDUE') {
+      const overdueIds = await FollowUp.find({
+        tenantId,
+        status: { $in: activeStatuses },
+        dueAt: { $exists: true, $type: 'date', $lt: now },
+      })
+        .maxTimeMS(maxTimeMS)
+        .distinct('contactId');
+      andConditions.push({ _id: { $in: overdueIds } });
+    } else if (normFollowUp === 'DUE_TODAY') {
+      const localNow = new Date(now.getTime() - tzOffsetMinutes * 60 * 1000);
+      const startOfDayUTC = new Date(
+        Date.UTC(localNow.getUTCFullYear(), localNow.getUTCMonth(), localNow.getUTCDate(), 0, 0, 0, 0) +
+          tzOffsetMinutes * 60 * 1000
+      );
+      const endOfDayUTC = new Date(
+        Date.UTC(localNow.getUTCFullYear(), localNow.getUTCMonth(), localNow.getUTCDate(), 23, 59, 59, 999) +
+          tzOffsetMinutes * 60 * 1000
+      );
+      const dueTodayIds = await FollowUp.find({
+        tenantId,
+        status: { $in: activeStatuses },
+        dueAt: { $exists: true, $type: 'date', $gte: startOfDayUTC, $lte: endOfDayUTC },
+      })
+        .maxTimeMS(maxTimeMS)
+        .distinct('contactId');
+      andConditions.push({ _id: { $in: dueTodayIds } });
+    } else if (normFollowUp === 'DUE_TOMORROW') {
+      const localNow = new Date(now.getTime() - tzOffsetMinutes * 60 * 1000);
+      const localTomorrow = new Date(localNow.getTime() + 24 * 60 * 60 * 1000);
+      const startOfTomorrowUTC = new Date(
+        Date.UTC(localTomorrow.getUTCFullYear(), localTomorrow.getUTCMonth(), localTomorrow.getUTCDate(), 0, 0, 0, 0) +
+          tzOffsetMinutes * 60 * 1000
+      );
+      const endOfTomorrowUTC = new Date(
+        Date.UTC(localTomorrow.getUTCFullYear(), localTomorrow.getUTCMonth(), localTomorrow.getUTCDate(), 23, 59, 59, 999) +
+          tzOffsetMinutes * 60 * 1000
+      );
+      const dueTomorrowIds = await FollowUp.find({
+        tenantId,
+        status: { $in: activeStatuses },
+        dueAt: { $exists: true, $type: 'date', $gte: startOfTomorrowUTC, $lte: endOfTomorrowUTC },
+      })
+        .maxTimeMS(maxTimeMS)
+        .distinct('contactId');
+      andConditions.push({ _id: { $in: dueTomorrowIds } });
+    } else if (normFollowUp === 'THIS_WEEK') {
+      const localNow = new Date(now.getTime() - tzOffsetMinutes * 60 * 1000);
+      const dayOfWeek = localNow.getUTCDay();
+      const diffToMonday = (dayOfWeek + 6) % 7;
+      const startOfWeekUTC = new Date(
+        Date.UTC(localNow.getUTCFullYear(), localNow.getUTCMonth(), localNow.getUTCDate() - diffToMonday, 0, 0, 0, 0) +
+          tzOffsetMinutes * 60 * 1000
+      );
+      const endOfWeekUTC = new Date(startOfWeekUTC.getTime() + 7 * 24 * 60 * 60 * 1000 - 1);
+      const thisWeekIds = await FollowUp.find({
+        tenantId,
+        status: { $in: activeStatuses },
+        dueAt: { $exists: true, $type: 'date', $gte: startOfWeekUTC, $lte: endOfWeekUTC },
+      })
+        .maxTimeMS(maxTimeMS)
+        .distinct('contactId');
+      andConditions.push({ _id: { $in: thisWeekIds } });
+    } else if (normFollowUp === 'NO_FOLLOWUP' || normFollowUp === 'NONE') {
+      const activeIds = await FollowUp.find({
+        tenantId,
+        status: { $in: activeStatuses },
+      })
+        .maxTimeMS(maxTimeMS)
+        .distinct('contactId');
+      andConditions.push({ _id: { $nin: activeIds } });
+    } else if (normFollowUp === 'COMPLETED') {
+      const completedIds = await FollowUp.find({
+        tenantId,
+        status: 'COMPLETED',
+      })
+        .maxTimeMS(maxTimeMS)
+        .distinct('contactId');
+      andConditions.push({ _id: { $in: completedIds } });
+    } else if (normFollowUp === 'SCHEDULED') {
+      const scheduledIds = await FollowUp.find({
+        tenantId,
+        status: { $in: activeStatuses },
+        dueAt: { $exists: true, $type: 'date', $gte: now },
+      })
+        .maxTimeMS(maxTimeMS)
+        .distinct('contactId');
+      andConditions.push({ _id: { $in: scheduledIds } });
+    }
+  }
+
+  // 8. Assigned Agent Filtering
+  if (assignedAgentId && typeof assignedAgentId === 'string' && assignedAgentId.toUpperCase() !== 'ALL') {
+    if (assignedAgentId === 'UNASSIGNED') {
+      andConditions.push({ $or: [{ assignedAgentId: null }, { assignedAgentId: { $exists: false } }] });
+    } else if (Types.ObjectId.isValid(assignedAgentId)) {
+      andConditions.push({ assignedAgentId: new Types.ObjectId(assignedAgentId) });
+    }
+  }
+
+  // 9. Search Filtering (Name, Email, Phone - numeric and text)
+  if (search && typeof search === 'string' && search.trim()) {
+    const cleanSearch = search.trim();
+    const escaped = cleanSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const numericOnly = cleanSearch.replace(/[^\d]/g, '');
+
+    const searchConditions: any[] = [
+      { name: { $regex: escaped, $options: 'i' } },
+      { email: { $regex: escaped, $options: 'i' } },
+    ];
+
+    if (numericOnly.length > 0) {
+      searchConditions.push({ phone: { $regex: numericOnly } });
+    }
+    if (escaped) {
+      searchConditions.push({ phone: { $regex: escaped, $options: 'i' } });
+    }
+
+    andConditions.push({ $or: searchConditions });
+  }
+
+  const finalFilter = andConditions.length === 1 ? andConditions[0] : { $and: andConditions };
+  return { filter: finalFilter };
+};
+
+/**
  * GET /api/contacts
  * Lists contacts for the authenticated tenant with pagination, search, and stage/status filtering.
  */
 export const listContacts = async (req: Request, res: Response): Promise<void> => {
   try {
     const tenantId = extractTenantId(req);
-    const { search, stage, optedOut, marketingConsent, tag, tags, assignedAgentId } = req.query;
+
     const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
-    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string, 10) || 20));
+    const limitParam = req.query.limit as string;
+    const isAllRows = limitParam === 'all' || limitParam === 'ALL' || limitParam === '-1';
+    const limit = isAllRows ? 5000 : Math.min(5000, Math.max(1, parseInt(limitParam, 10) || 100));
     const skip = (page - 1) * limit;
 
-    const filter: any = { tenantId };
-
-    if (stage && VALID_STAGES.includes(stage as ContactStage)) {
-      filter.stage = stage;
-    }
-
-    if (optedOut !== undefined) {
-      filter.optedOut = optedOut === 'true';
-    }
-
-    if (marketingConsent !== undefined) {
-      filter.marketingConsent = marketingConsent === 'true';
-    }
-
-    if (tag && typeof tag === 'string' && tag.trim()) {
-      filter.tags = tag.trim().toLowerCase();
-    } else if (tags) {
-      const tagList = Array.isArray(tags)
-        ? tags.map(t => String(t).trim().toLowerCase()).filter(Boolean)
-        : String(tags).split(',').map(t => t.trim().toLowerCase()).filter(Boolean);
-      if (tagList.length > 0) {
-        filter.tags = { $in: tagList };
-      }
-    }
-
-    if (assignedAgentId && typeof assignedAgentId === 'string') {
-      if (assignedAgentId === 'UNASSIGNED') {
-        filter.$or = [{ assignedAgentId: null }, { assignedAgentId: { $exists: false } }];
-      } else if (Types.ObjectId.isValid(assignedAgentId)) {
-        filter.assignedAgentId = new Types.ObjectId(assignedAgentId);
-      }
-    }
-
-    if (search && typeof search === 'string' && search.trim()) {
-      const cleanSearch = search.trim();
-      const escaped = cleanSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const numericOnly = cleanSearch.replace(/[^\d]/g, '');
-
-      const searchConditions: any[] = [
-        { name: { $regex: escaped, $options: 'i' } },
-        { email: { $regex: escaped, $options: 'i' } },
-      ];
-
-      if (numericOnly.length >= 3) {
-        searchConditions.push({ phone: { $regex: numericOnly } });
-      }
-
-      filter.$or = searchConditions;
+    const { filter, error: filterError } = await buildContactQueryFilter(tenantId, req.query);
+    if (filterError) {
+      res.status(400).json({ success: false, error: filterError });
+      return;
     }
 
     const [contacts, total] = await Promise.all([
@@ -105,7 +346,7 @@ export const listContacts = async (req: Request, res: Response): Promise<void> =
       total,
       page,
       limit,
-      totalPages: Math.ceil(total / limit),
+      totalPages: Math.ceil(total / limit) || 1,
     });
   } catch (error: any) {
     logger.error('❌ [ContactController] listContacts error:', error.message);
@@ -120,7 +361,20 @@ export const listContacts = async (req: Request, res: Response): Promise<void> =
 export const createContact = async (req: Request, res: Response): Promise<void> => {
   try {
     const tenantId = extractTenantId(req);
-    const { name, phone, email, stage, tags, marketingConsent, utilityConsent, consentSource, consentProof } = req.body;
+    const {
+      name,
+      phone,
+      email,
+      stage,
+      status,
+      expectedBusiness,
+      customFields,
+      tags,
+      marketingConsent,
+      utilityConsent,
+      consentSource,
+      consentProof,
+    } = req.body;
 
     if (!phone || typeof phone !== 'string') {
       res.status(400).json({ success: false, error: 'Phone number is required' });
@@ -144,8 +398,59 @@ export const createContact = async (req: Request, res: Response): Promise<void> 
       return;
     }
 
+    // Validate email format if supplied
+    let validatedEmail: string | undefined;
+    if (email !== undefined && email !== null && String(email).trim()) {
+      const trimmedEmail = String(email).trim().toLowerCase();
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!emailRegex.test(trimmedEmail)) {
+        res.status(400).json({ success: false, error: 'Please enter a valid email address.' });
+        return;
+      }
+      validatedEmail = trimmedEmail;
+    }
+
+    // Validate expectedBusiness if supplied
+    let parsedExpectedBusiness: number | undefined;
+    if (expectedBusiness !== undefined && expectedBusiness !== null && expectedBusiness !== '') {
+      const num = Number(expectedBusiness);
+      if (isNaN(num) || num < 0) {
+        res.status(400).json({
+          success: false,
+          error: 'Expected business must be a non-negative number.',
+        });
+        return;
+      }
+      parsedExpectedBusiness = num;
+    }
+
+    // Validate customFields if supplied
+    let validatedCustomFields: Record<string, string> | undefined;
+    if (customFields !== undefined && customFields !== null) {
+      if (typeof customFields !== 'object' || Array.isArray(customFields)) {
+        res.status(400).json({
+          success: false,
+          error: 'Custom fields must be a key-value object.',
+        });
+        return;
+      }
+      for (const [key] of Object.entries(customFields)) {
+        if (key.includes('$') || key.includes('.')) {
+          res.status(400).json({
+            success: false,
+            error: `Custom field name "${key}" cannot contain "$" or "." characters.`,
+          });
+          return;
+        }
+      }
+      validatedCustomFields = customFields;
+    }
+
     const contactStage: ContactStage = VALID_STAGES.includes(stage) ? stage : 'NEW_LEAD';
-    const tagList = Array.isArray(tags) ? tags.map((t: any) => String(t).trim()).filter(Boolean) : [];
+    const tagList = Array.isArray(tags) ? tags.map((t: any) => String(t).trim().toLowerCase()).filter(Boolean) : [];
+
+    const isOptedOut = status === 'OPTED_OUT';
+    const contactStatus = status ? String(status).trim() : (isOptedOut ? 'OPTED_OUT' : 'ACTIVE');
 
     const source = consentSource ? String(consentSource).trim() : 'MANUAL_CRM';
     const proof = consentProof ? String(consentProof).trim() : 'Agent manual entry via CRM';
@@ -166,8 +471,11 @@ export const createContact = async (req: Request, res: Response): Promise<void> 
       tenantId,
       phone: normalizedPhone,
       name: name ? String(name).trim() : undefined,
-      email: email ? String(email).trim().toLowerCase() : undefined,
+      email: validatedEmail,
       stage: contactStage,
+      status: contactStatus,
+      expectedBusiness: parsedExpectedBusiness !== undefined ? parsedExpectedBusiness : 0,
+      customFields: validatedCustomFields,
       tags: tagList,
       consent: {
         source,
@@ -175,7 +483,7 @@ export const createContact = async (req: Request, res: Response): Promise<void> 
         proof,
       },
       consentHistory,
-      optedOut: false,
+      optedOut: isOptedOut,
       marketingConsent: Boolean(marketingConsent),
       utilityConsent: Boolean(utilityConsent),
       authenticationConsent: false,
@@ -681,23 +989,38 @@ export const deleteContact = async (req: Request, res: Response): Promise<void> 
 export const bulkContactsOperation = async (req: Request, res: Response): Promise<void> => {
   try {
     const tenantId = extractTenantId(req);
-    const { action, contactIds, payload } = req.body;
+    const { action, contactIds, payload, selectAllMatching, filter } = req.body;
 
-    if (!Array.isArray(contactIds) || contactIds.length === 0) {
-      res.status(400).json({ success: false, error: 'contactIds array is required' });
-      return;
+    let baseFilter: any;
+
+    if (selectAllMatching === true) {
+      const { filter: builtFilter, error: filterErr } = await buildContactQueryFilter(
+        tenantId,
+        filter || {}
+      );
+      if (filterErr) {
+        res.status(400).json({ success: false, error: filterErr });
+        return;
+      }
+      baseFilter = builtFilter;
+    } else {
+      if (!Array.isArray(contactIds) || contactIds.length === 0) {
+        res.status(400).json({ success: false, error: 'contactIds array is required' });
+        return;
+      }
+
+      const validIds = contactIds
+        .filter((id) => Types.ObjectId.isValid(id))
+        .map((id) => new Types.ObjectId(id));
+
+      if (validIds.length === 0) {
+        res.status(400).json({ success: false, error: 'No valid contact IDs provided' });
+        return;
+      }
+
+      baseFilter = { _id: { $in: validIds }, tenantId };
     }
 
-    const validIds = contactIds
-      .filter((id) => Types.ObjectId.isValid(id))
-      .map((id) => new Types.ObjectId(id));
-
-    if (validIds.length === 0) {
-      res.status(400).json({ success: false, error: 'No valid contact IDs provided' });
-      return;
-    }
-
-    const baseFilter = { _id: { $in: validIds }, tenantId };
     let modifiedCount = 0;
 
     switch (action) {
@@ -758,6 +1081,69 @@ export const bulkContactsOperation = async (req: Request, res: Response): Promis
         modifiedCount = result.modifiedCount;
         break;
       }
+      case 'editField': {
+        const fieldName = payload?.fieldName ? String(payload.fieldName).trim() : '';
+        const value = payload?.value;
+        if (!fieldName) {
+          res.status(400).json({ success: false, error: 'fieldName is required for editField' });
+          return;
+        }
+
+        const updateDoc: any = { lastActivityAt: new Date() };
+
+        if (fieldName === 'expectedBusiness') {
+          const num = Number(value);
+          if (isNaN(num) || num < 0) {
+            res.status(400).json({
+              success: false,
+              error: 'expectedBusiness must be a non-negative number',
+            });
+            return;
+          }
+          updateDoc.expectedBusiness = num;
+        } else if (fieldName === 'stage') {
+          if (!VALID_STAGES.includes(value)) {
+            res.status(400).json({
+              success: false,
+              error: `Invalid stage: "${value}". Supported stages are: ${VALID_STAGES.join(', ')}`,
+            });
+            return;
+          }
+          updateDoc.stage = value;
+        } else if (fieldName === 'status') {
+          const norm = String(value).trim().toUpperCase();
+          if (norm === 'OPTED_OUT') {
+            updateDoc.status = 'OPTED_OUT';
+            updateDoc.optedOut = true;
+          } else if (norm === 'OPTED_IN' || norm === 'ACTIVE') {
+            updateDoc.status = norm === 'ACTIVE' ? 'ACTIVE' : 'OPTED_IN';
+            updateDoc.optedOut = false;
+          } else {
+            updateDoc.status = String(value).trim();
+          }
+        } else if (fieldName === 'assignedAgentId') {
+          updateDoc.assignedAgentId =
+            value && Types.ObjectId.isValid(value) ? new Types.ObjectId(value) : null;
+        } else {
+          // Custom field: validate key
+          const cleanKey = fieldName.startsWith('customFields.')
+            ? fieldName.replace('customFields.', '')
+            : fieldName;
+          if (cleanKey.includes('$') || cleanKey.includes('.')) {
+            res.status(400).json({
+              success: false,
+              error: `Custom field name "${cleanKey}" cannot contain "$" or "." characters.`,
+            });
+            return;
+          }
+          updateDoc[`customFields.${cleanKey}`] =
+            value !== undefined && value !== null ? String(value).trim() : '';
+        }
+
+        const result = await Contact.updateMany(baseFilter, { $set: updateDoc });
+        modifiedCount = result.modifiedCount;
+        break;
+      }
       case 'delete': {
         const result = await Contact.deleteMany(baseFilter);
         modifiedCount = result.deletedCount;
@@ -781,4 +1167,189 @@ export const bulkContactsOperation = async (req: Request, res: Response): Promis
     res.status(400).json({ success: false, error: error.message });
   }
 };
+
+/**
+ * POST /api/contacts/import
+ * Imports contacts from uploaded CSV or Excel file.
+ */
+export const importContacts = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const tenantId = extractTenantId(req);
+    const file = req.file;
+
+    if (!file) {
+      res.status(400).json({ success: false, error: 'Please select a CSV or Excel file to import.' });
+      return;
+    }
+
+    const originalname = file.originalname || '';
+    const lowerName = originalname.toLowerCase();
+    if (!lowerName.endsWith('.csv') && !lowerName.endsWith('.xlsx') && !lowerName.endsWith('.xls')) {
+      res.status(400).json({
+        success: false,
+        error: 'Unsupported file format. Please upload a CSV (.csv) or Excel (.xlsx, .xls) file.',
+      });
+      return;
+    }
+
+    const rows = contactImportExportService.parseImportFile(file.buffer, originalname);
+    if (rows.length === 0) {
+      res.status(400).json({
+        success: false,
+        error: 'The uploaded file is empty or contains no readable rows.',
+      });
+      return;
+    }
+
+    const summary = await contactImportExportService.importContacts(tenantId, rows, {
+      source: 'IMPORT_CRM',
+    });
+
+    res.status(200).json({
+      success: true,
+      message: `Import processed: ${summary.importedCount} added, ${summary.duplicateCount} duplicates, ${summary.invalidCount} invalid.`,
+      summary,
+    });
+  } catch (error: any) {
+    logger.error('❌ [ContactController] importContacts error:', error.message);
+    res.status(400).json({ success: false, error: error.message || 'Import failed.' });
+  }
+};
+
+/**
+ * GET /api/contacts/import/template
+ * Downloads pre-filled Excel or CSV contact template.
+ */
+export const downloadImportTemplate = async (req: Request, res: Response): Promise<void> => {
+  try {
+    extractTenantId(req);
+    const format = req.query.format === 'csv' ? 'csv' : 'xlsx';
+    const template = contactImportExportService.generateTemplate(format);
+
+    res.setHeader('Content-Type', template.contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${template.filename}"`);
+    res.setHeader('Content-Length', template.buffer.length);
+    res.status(200).send(template.buffer);
+  } catch (error: any) {
+    logger.error('❌ [ContactController] downloadImportTemplate error:', error.message);
+    res.status(400).json({ success: false, error: error.message || 'Failed to generate template.' });
+  }
+};
+
+/**
+ * GET /api/contacts/export
+ * Exports workspace contacts to CSV respecting tenant isolation and active query filters.
+ */
+export const exportContactsCsv = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const tenantId = extractTenantId(req);
+
+    // Selected contacts take precedence if provided
+    let selectedIds: string[] | undefined;
+    if (req.query.selectedIds) {
+      selectedIds = Array.isArray(req.query.selectedIds)
+        ? (req.query.selectedIds as string[])
+        : String(req.query.selectedIds)
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+    }
+
+    const { filter, error } = await buildContactQueryFilter(tenantId, req.query);
+    if (error) {
+      res.status(400).json({ success: false, error });
+      return;
+    }
+
+    const result = await contactImportExportService.exportContactsCsv(
+      tenantId,
+      filter,
+      selectedIds
+    );
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
+    res.status(200).send(result.csv);
+  } catch (error: any) {
+    logger.error('❌ [ContactController] exportContactsCsv error:', error.message);
+    res.status(400).json({ success: false, error: error.message || 'Failed to export CSV.' });
+  }
+};
+
+/**
+ * POST /api/contacts/sync/google-csv
+ * Imports contacts from Google Contacts CSV export file.
+ */
+export const importGoogleContactsCsv = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const tenantId = extractTenantId(req);
+    const file = req.file;
+
+    if (!file) {
+      res.status(400).json({ success: false, error: 'Please select a Google Contacts CSV file.' });
+      return;
+    }
+
+    const csvContent = file.buffer.toString('utf-8');
+    const summary = await googleContactsSyncService.importGoogleContactsCsv(tenantId, csvContent);
+
+    res.status(200).json({
+      success: true,
+      message: `Google Contacts CSV import processed: ${summary.importedCount} added, ${summary.duplicateCount} duplicates, ${summary.invalidCount} invalid.`,
+      summary,
+    });
+  } catch (error: any) {
+    logger.error('❌ [ContactController] importGoogleContactsCsv error:', error.message);
+    res.status(400).json({
+      success: false,
+      error: error.message || 'Google Contacts CSV import failed.',
+    });
+  }
+};
+
+/**
+ * GET /api/contacts/sync/google/status
+ * Returns Google Sync connection status for workspace.
+ */
+export const getGoogleSyncStatus = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const tenantId = extractTenantId(req);
+    const status = await googleContactsSyncService.getStatus(tenantId);
+    res.status(200).json({ success: true, ...status });
+  } catch (error: any) {
+    logger.error('❌ [ContactController] getGoogleSyncStatus error:', error.message);
+    res.status(400).json({ success: false, error: error.message });
+  }
+};
+
+/**
+ * GET /api/contacts/sync/google/auth-url
+ * Returns Google OAuth authorization URL.
+ */
+export const getGoogleAuthUrl = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const tenantId = extractTenantId(req);
+    const result = googleContactsSyncService.getAuthUrl(tenantId);
+    res.status(200).json({ success: true, ...result });
+  } catch (error: any) {
+    logger.error('❌ [ContactController] getGoogleAuthUrl error:', error.message);
+    res.status(400).json({ success: false, error: error.message });
+  }
+};
+
+/**
+ * POST /api/contacts/sync/google/disconnect
+ * Disconnects Google integration for workspace.
+ */
+export const disconnectGoogleSync = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const tenantId = extractTenantId(req);
+    const result = await googleContactsSyncService.disconnect(tenantId);
+    res.status(200).json(result);
+  } catch (error: any) {
+    logger.error('❌ [ContactController] disconnectGoogleSync error:', error.message);
+    res.status(400).json({ success: false, error: error.message });
+  }
+};
+
 

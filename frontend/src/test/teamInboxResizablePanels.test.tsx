@@ -356,11 +356,12 @@ describe('Team Inbox Horizontal Resizing — Chats List & Conversation Panel', (
       expect(screen.getByRole('region', { name: /conversation thread/i })).toBeInTheDocument();
     });
 
-    // Chats toolbar has full search label and all 4 buttons
-    expect(screen.getByText('Search all')).toBeInTheDocument();
+    // Chats toolbar has simplified 3 action buttons (Search, Analytics, Notifications) and no redundant Refresh or Search All pill
+    expect(screen.getByTitle(/search chats/i)).toBeInTheDocument();
     expect(screen.getByTitle(/chat analytics/i)).toBeInTheDocument();
     expect(screen.getByTitle(/notifications/i)).toBeInTheDocument();
-    expect(screen.getByTitle(/refresh conversations/i)).toBeInTheDocument();
+    expect(screen.queryByTitle(/refresh conversations/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('Search all')).not.toBeInTheDocument();
 
     // Conversation header shows full details
     const header = container.querySelector('.chat-header') as HTMLElement;
@@ -387,10 +388,10 @@ describe('Team Inbox Horizontal Resizing — Chats List & Conversation Panel', (
 
     expect(chatsPanel.style.width).toBe(`${MIN_CHATS_WIDTH}px`);
 
-    // Verify all action buttons are still present, clickable, and none are broken
-    const refreshBtn = screen.getByTitle(/refresh conversations/i);
-    expect(refreshBtn).toBeInTheDocument();
-    expect(refreshBtn).not.toBeDisabled();
+    // Verify all 3 action buttons are still present, clickable, and none are broken
+    const searchBtn = screen.getByTitle(/search chats/i);
+    expect(searchBtn).toBeInTheDocument();
+    expect(searchBtn).not.toBeDisabled();
 
     const notifyBtn = screen.getByTitle(/notifications/i);
     expect(notifyBtn).toBeInTheDocument();
@@ -398,9 +399,13 @@ describe('Team Inbox Horizontal Resizing — Chats List & Conversation Panel', (
     const analyticsBtn = screen.getByTitle(/chat analytics/i);
     expect(analyticsBtn).toBeInTheDocument();
 
-    // Clicking refresh still triggers listConversations
-    fireEvent.click(refreshBtn);
-    expect(api.inbox.listConversations).toHaveBeenCalled();
+    // Verify Refresh button was removed
+    expect(screen.queryByTitle(/refresh conversations/i)).not.toBeInTheDocument();
+
+    // Clicking search icon focuses search input
+    const searchInput = screen.getByPlaceholderText(/search by name or number/i);
+    fireEvent.click(searchBtn);
+    expect(searchInput).toHaveFocus();
   });
 
   it('11. Scenario 3: Narrow Conversation Panel hides phone number, truncates name, preserves 24h status & CRM panel fixed width', async () => {

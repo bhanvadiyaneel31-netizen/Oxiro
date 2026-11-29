@@ -496,10 +496,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
             </button>
           )}
 
-          {/* Contact Avatar with status dot */}
+          {/* Contact Avatar */}
           <div className="chat-contact-avatar">
             {getInitials(contactName)}
-            <span className="chat-avatar-status-dot active" />
           </div>
 
           {/* Contact Info Block: Name & Phone */}

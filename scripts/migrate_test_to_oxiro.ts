@@ -647,7 +647,8 @@ export async function provisionArchiveCollections(destDb: Db): Promise<void> {
  * 6. Zero persistent documents left in destination.
  */
 export async function validateArchiveCollectionSchemas(client: MongoClient, destDb: Db): Promise<void> {
-  const collInfos = await destDb.listCollections({ name: { $in: [...ARCHIVE_COLLECTIONS] } }).toArray();
+  const allColls = await destDb.listCollections().toArray();
+  const collInfos = allColls.filter((c: any) => (ARCHIVE_COLLECTIONS as readonly string[]).includes(c.name));
 
   for (const info of collInfos) {
     const options = info.options || {};
@@ -1849,7 +1850,7 @@ export async function runMigration(options: MigrationRunnerOptions = {}): Promis
       try {
         const u = new URL(destUri.replace(/^mongodb(\+srv)?:\/\//, 'http://'));
         parsedDestDb = u.pathname.replace(/^\//, '').split('?')[0];
-      } catch (_) {}
+      } catch (_) { }
       if (parsedDestDb && parsedDestDb !== DEST_DB_NAME) {
         throw new Error(
           `FATAL STARTUP ASSERTION: Source database must be '${SOURCE_DB_NAME}' (got '${sourceDbFromUri.databaseName}') ` +

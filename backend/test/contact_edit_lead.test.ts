@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import mongoose, { Types } from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { Contact, IContact } from '../src/models/Contact';
-import { updateContact, getContact } from '../src/controllers/contact.controller';
+import { updateContact, getContact, createContact } from '../src/controllers/contact.controller';
 
 test('▶ Contact Controller: Edit Lead & Customer 360 Persistence Suite', async (suite) => {
   let mongoServer: MongoMemoryServer;
@@ -263,5 +263,113 @@ test('▶ Contact Controller: Edit Lead & Customer 360 Persistence Suite', async
     assert.equal(verified.marketingConsent, true);
     assert.equal(verified.consent.source, 'INBOUND_WHATSAPP');
     assert.equal(verified.consentHistory?.length, 1);
+  });
+
+  await suite.test('7. createContact: successfully creates lead with extended fields (status, expectedBusiness, customFields)', async () => {
+    const { req, res, getStatus, getBody } = createMockReqRes(
+      {},
+      {
+        name: 'Wababa New Lead',
+        phone: '919876543210',
+        email: 'wababa.lead@example.com',
+        stage: 'NEW_LEAD',
+        status: 'ACTIVE',
+        expectedBusiness: 50000,
+        customFields: { Requirement: 'Enterprise CRM', Budget: 'High' },
+        tags: ['vip', 'enterprise'],
+      },
+      tenant1Id
+    );
+
+    await createContact(req, res);
+    assert.equal(getStatus(), 201);
+    const body = getBody();
+    assert.equal(body.success, true);
+    assert.equal(body.contact.name, 'Wababa New Lead');
+    assert.equal(body.contact.phone, '919876543210');
+    assert.equal(body.contact.expectedBusiness, 50000);
+    assert.equal(body.contact.customFields.Requirement, 'Enterprise CRM');
+    assert.equal(body.contact.status, 'ACTIVE');
+
+    const inDb = await Contact.findById(body.contact._id);
+    assert.ok(inDb);
+    assert.equal(inDb.tenantId.toString(), tenant1Id.toString());
+    assert.equal(inDb.expectedBusiness, 50000);
+    assert.deepEqual(inDb.tags, ['vip', 'enterprise']);
+  });
+
+  await suite.test('8. createContact: rejects negative expectedBusiness (400 Bad Request)', async () => {
+    const { req, res, getStatus, getBody } = createMockReqRes(
+      {},
+      {
+        name: 'Invalid Business Lead',
+        phone: '919876543211',
+        expectedBusiness: -100,
+      },
+      tenant1Id
+    );
+
+    await createContact(req, res);
+    assert.equal(getStatus(), 400);
+    const body = getBody();
+    assert.equal(body.success, false);
+    assert.match(body.error, /Expected business must be a non-negative number/i);
+  });
+
+  await suite.test('9. createContact: rejects invalid characters in customFields keys ($ or .)', async () => {
+    const { req, res, getStatus, getBody } = createMockReqRes(
+      {},
+      {
+        name: 'Malicious Custom Field Lead',
+        phone: '919876543212',
+        customFields: { '$injection': 'attack' },
+      },
+      tenant1Id
+    );
+
+    await createContact(req, res);
+    assert.equal(getStatus(), 400);
+    const body = getBody();
+    assert.equal(body.success, false);
+    assert.match(body.error, /cannot contain "\$" or "\." characters/i);
+  });
+
+  await suite.test('10. createContact: enforces tenant isolation on phone uniqueness (409 on duplicate within tenant, allowed across tenants)', async () => {
+    // 1. Create in tenant 1
+    const { req: req1, res: res1, getStatus: getStatus1 } = createMockReqRes(
+      {},
+      {
+        name: 'Tenant 1 Lead',
+        phone: '919999999999',
+      },
+      tenant1Id
+    );
+    await createContact(req1, res1);
+    assert.equal(getStatus1(), 201);
+
+    // 2. Attempt duplicate in tenant 1 -> 409 Conflict
+    const { req: reqDup, res: resDup, getStatus: getStatusDup, getBody: getBodyDup } = createMockReqRes(
+      {},
+      {
+        name: 'Duplicate Tenant 1 Lead',
+        phone: '919999999999',
+      },
+      tenant1Id
+    );
+    await createContact(reqDup, resDup);
+    assert.equal(getStatusDup(), 409);
+    assert.match(getBodyDup().error, /already exists in this workspace/i);
+
+    // 3. Create same phone in tenant 2 -> allowed (tenant isolation)
+    const { req: reqTenant2, res: resTenant2, getStatus: getStatusTenant2 } = createMockReqRes(
+      {},
+      {
+        name: 'Tenant 2 Lead',
+        phone: '919999999999',
+      },
+      tenant2Id
+    );
+    await createContact(reqTenant2, resTenant2);
+    assert.equal(getStatusTenant2(), 201);
   });
 });

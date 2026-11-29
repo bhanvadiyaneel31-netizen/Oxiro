@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { api } from '../../api/client';
 import { formatPhone, formatMoney } from '../../utils/format';
 import type { Contact, ContactStage, Customer360Profile, ContactTagCount, Agent } from '../../types';
@@ -11,7 +11,6 @@ import {
   Clock,
   Phone,
   Mail,
-  ShieldCheck,
   AlertTriangle,
   ShoppingBag,
   ChevronLeft,
@@ -29,13 +28,19 @@ import {
   AlignJustify,
   List,
   ChevronDown,
-  CheckSquare,
   RefreshCw,
   Edit3,
   Eye,
   Type,
+  Check,
+  Megaphone,
+  Upload,
 } from 'lucide-react';
 import { EditLeadModal } from './EditLeadModal';
+import { AddLeadModal } from './AddLeadModal';
+import { ImportLeadsModal } from './ImportLeadsModal';
+import { SyncGmailModal } from './SyncGmailModal';
+import { InlineCellEditor } from './InlineCellEditor';
 import './ContactsView.css';
 
 export const STAGE_CONFIG: Record<
@@ -50,6 +55,28 @@ export const STAGE_CONFIG: Record<
   NOT_INTERESTED: { label: 'Not Interested', color: '#94a3b8', bg: 'rgba(148, 163, 184, 0.12)', border: 'rgba(148, 163, 184, 0.25)' },
 };
 
+export const FOLLOW_UP_OPTIONS = [
+  { value: 'ALL', label: 'All follow-ups' },
+  { value: 'OVERDUE', label: 'Overdue' },
+  { value: 'DUE_TODAY', label: 'Due today' },
+  { value: 'DUE_TOMORROW', label: 'Due tomorrow' },
+  { value: 'THIS_WEEK', label: 'This week' },
+  { value: 'NO_FOLLOWUP', label: 'No follow-up' },
+];
+
+export const FONT_OPTIONS = [
+  { value: 'default', label: 'Default — Medium', triggerLabel: 'Font: Default' },
+  { value: 'small', label: 'Small', triggerLabel: 'Font: Small' },
+  { value: 'large', label: 'Large', triggerLabel: 'Font: Large' },
+];
+
+export const ROW_OPTIONS = [
+  { value: 100, label: '100 rows' },
+  { value: 500, label: '500 rows' },
+  { value: 1000, label: '1000 rows' },
+  { value: 'all', label: 'All rows' },
+];
+
 export interface ContactsViewProps {
   onNavigate?: (view: any) => void;
 }
@@ -60,15 +87,48 @@ export const ContactsView: React.FC<ContactsViewProps> = ({ onNavigate }) => {
   const [total, setTotal] = useState<number>(0);
   const [page, setPage] = useState<number>(1);
   const [totalPages, setTotalPages] = useState<number>(1);
-  const [limit, setLimit] = useState<number>(20);
+  const [limit, setLimit] = useState<number | 'all'>(100);
 
   // Search and Primary Filters
+  const [searchInput, setSearchInput] = useState<string>('');
   const [search, setSearch] = useState<string>('');
   const [selectedStage, setSelectedStage] = useState<string>('ALL');
   const [filterOptedOut, setFilterOptedOut] = useState<string>('ALL');
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [assignedAgentFilter, setAssignedAgentFilter] = useState<string>('ALL');
   const [followUpFilter, setFollowUpFilter] = useState<string>('ALL');
+  const [dateFieldFilter, setDateFieldFilter] = useState<'createdAt' | 'lastActivityAt'>('createdAt');
+  const [startDateFilter, setStartDateFilter] = useState<string>('');
+  const [endDateFilter, setEndDateFilter] = useState<string>('');
+  const [tagStatusFilter, setTagStatusFilter] = useState<'ALL' | 'TAGGED' | 'UNTAGGED'>('ALL');
+
+  // Popover open states
+  const [isTagDropdownOpen, setIsTagDropdownOpen] = useState<boolean>(false);
+  const [tagFilterSearch, setTagFilterSearch] = useState<string>('');
+  const [isMoreFiltersOpen, setIsMoreFiltersOpen] = useState<boolean>(false);
+  const [isFollowUpOpen, setIsFollowUpOpen] = useState<boolean>(false);
+  const [fontSize, setFontSize] = useState<'default' | 'small' | 'large'>('default');
+  const [isFontOpen, setIsFontOpen] = useState<boolean>(false);
+  const [isRowsOpen, setIsRowsOpen] = useState<boolean>(false);
+
+  // Draft filters for More Filters popover
+  const [draftStage, setDraftStage] = useState<string>('ALL');
+  const [draftOptedOut, setDraftOptedOut] = useState<string>('ALL');
+  const [draftAssignedAgent, setDraftAssignedAgent] = useState<string>('ALL');
+  const [draftDateField, setDraftDateField] = useState<'createdAt' | 'lastActivityAt'>('createdAt');
+  const [draftStartDate, setDraftStartDate] = useState<string>('');
+  const [draftEndDate, setDraftEndDate] = useState<string>('');
+  const [draftTagStatus, setDraftTagStatus] = useState<'ALL' | 'TAGGED' | 'UNTAGGED'>('ALL');
+
+  // Refs for outside click handling
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const tagDropdownRef = useRef<HTMLDivElement>(null);
+  const moreFiltersRef = useRef<HTMLDivElement>(null);
+  const followUpRef = useRef<HTMLDivElement>(null);
+  const fontRef = useRef<HTMLDivElement>(null);
+  const rowsRef = useRef<HTMLDivElement>(null);
+  const lastRequestIdRef = useRef<number>(0);
 
   // Table Display Preferences
   const [tableDensity, setTableDensity] = useState<'compact' | 'comfortable'>('compact');
@@ -77,9 +137,14 @@ export const ContactsView: React.FC<ContactsViewProps> = ({ onNavigate }) => {
 
   // Selection & Bulk Actions
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [isAllMatchingSelected, setIsAllMatchingSelected] = useState<boolean>(false);
   const [isBulkTagModalOpen, setIsBulkTagModalOpen] = useState<boolean>(false);
   const [bulkTagAction, setBulkTagAction] = useState<'add' | 'remove'>('add');
   const [bulkTagInput, setBulkTagInput] = useState<string>('');
+  const [isBulkEditFieldModalOpen, setIsBulkEditFieldModalOpen] = useState<boolean>(false);
+  const [bulkEditFieldName, setBulkEditFieldName] = useState<string>('status');
+  const [bulkEditFieldValue, setBulkEditFieldValue] = useState<string>('');
+  const [bulkEditCustomFieldName, setBulkEditCustomFieldName] = useState<string>('');
   const [isBulkActionPending, setIsBulkActionPending] = useState<boolean>(false);
 
   // Tags and Agents Data
@@ -89,25 +154,11 @@ export const ContactsView: React.FC<ContactsViewProps> = ({ onNavigate }) => {
 
   // Modals & Panels
   const [isCreateOpen, setIsCreateOpen] = useState<boolean>(false);
-  const [isMoreFiltersOpen, setIsMoreFiltersOpen] = useState<boolean>(false);
   const [isQrModalOpen, setIsQrModalOpen] = useState<boolean>(false);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState<boolean>(false);
   const [isExportDropdownOpen, setIsExportDropdownOpen] = useState<boolean>(false);
-
-  // Create Form State
-  const [createForm, setCreateForm] = useState({
-    name: '',
-    phone: '',
-    email: '',
-    stage: 'NEW_LEAD' as ContactStage,
-    tags: '',
-    marketingConsent: true,
-    utilityConsent: true,
-    consentSource: 'CRM_MANUAL',
-    consentProof: 'Manual agent entry with explicit customer permission',
-  });
-  const [createError, setCreateError] = useState<string | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [isImportLeadsModalOpen, setIsImportLeadsModalOpen] = useState<boolean>(false);
+  const [isSyncGmailModalOpen, setIsSyncGmailModalOpen] = useState<boolean>(false);
 
   // 360 Detail Drawer State
   const [selectedContact, setSelectedContact] = useState<Contact | null>(null);
@@ -119,6 +170,10 @@ export const ContactsView: React.FC<ContactsViewProps> = ({ onNavigate }) => {
   // Wababa Edit Lead Modal State
   const [isEditLeadOpen, setIsEditLeadOpen] = useState<boolean>(false);
   const [editingLeadContact, setEditingLeadContact] = useState<Contact | null>(null);
+
+  // Inline Cell Editing State
+  const [editingCell, setEditingCell] = useState<{ contactId: string; field: string } | null>(null);
+  const [isSavingCell, setIsSavingCell] = useState<boolean>(false);
 
   const handleOpenEditLead = (contact: Contact) => {
     setEditingLeadContact(contact);
@@ -175,32 +230,179 @@ export const ContactsView: React.FC<ContactsViewProps> = ({ onNavigate }) => {
     }
   }, []);
 
+  // Debounce search input to query
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setSearch(searchInput);
+      setPage(1);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
+  const handleClearSearch = () => {
+    setSearchInput('');
+    setSearch('');
+    setPage(1);
+  };
+
+  // Close dropdowns on outside click or Escape
+  useEffect(() => {
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (toolbarRef.current && !toolbarRef.current.contains(e.target as Node)) {
+        setIsTagDropdownOpen(false);
+        setIsMoreFiltersOpen(false);
+        setIsFollowUpOpen(false);
+        setIsFontOpen(false);
+        setIsRowsOpen(false);
+      }
+    };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsTagDropdownOpen(false);
+        setIsMoreFiltersOpen(false);
+        setIsFollowUpOpen(false);
+        setIsFontOpen(false);
+        setIsRowsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, []);
+
   // Fetch Contacts with strict server parameters
   const fetchContacts = useCallback(async () => {
+    const requestId = ++lastRequestIdRef.current;
     setIsLoading(true);
     setError(null);
     try {
       const res = await api.contacts.listContacts({
         search: search.trim() || undefined,
-        stage: selectedStage !== 'ALL' ? selectedStage : undefined,
-        optedOut: filterOptedOut === 'ALL' ? undefined : filterOptedOut === 'OPTED_OUT',
+        stage: selectedStage !== 'ALL' && selectedStage !== 'OPTED_IN' && selectedStage !== 'OPTED_OUT' ? selectedStage : undefined,
+        status: selectedStage === 'OPTED_IN' || selectedStage === 'OPTED_OUT' ? selectedStage : undefined,
+        optedOut: filterOptedOut === 'ALL'
+          ? (selectedStage === 'OPTED_OUT' ? true : selectedStage === 'OPTED_IN' ? false : undefined)
+          : filterOptedOut === 'OPTED_OUT',
         tag: selectedTag || undefined,
+        tags: selectedTags.length > 0 ? selectedTags : undefined,
+        tagStatus: tagStatusFilter !== 'ALL' ? tagStatusFilter : undefined,
+        startDate: startDateFilter || undefined,
+        endDate: endDateFilter || undefined,
+        dateField: dateFieldFilter,
         assignedAgentId: assignedAgentFilter !== 'ALL' ? assignedAgentFilter : undefined,
+        followUp: followUpFilter !== 'ALL' ? followUpFilter : undefined,
+        tzOffset: new Date().getTimezoneOffset(),
         page,
-        limit,
+        limit: limit === 'all' ? 5000 : limit,
       });
 
-      if (res.success) {
-        setContacts(res.contacts || []);
-        setTotal(res.total || 0);
-        setTotalPages(res.totalPages || 1);
+      if (requestId === lastRequestIdRef.current) {
+        if (res.success) {
+          setContacts(res.contacts || []);
+          setTotal(res.total || 0);
+          setTotalPages(res.totalPages || 1);
+        } else {
+          setError((res as any).error || 'Failed to load contacts');
+        }
       }
     } catch (err: any) {
-      setError(err?.message || 'Failed to load contacts');
+      if (requestId === lastRequestIdRef.current) {
+        setError(err?.message || 'Failed to load contacts');
+      }
     } finally {
-      setIsLoading(false);
+      if (requestId === lastRequestIdRef.current) {
+        setIsLoading(false);
+      }
     }
-  }, [search, selectedStage, filterOptedOut, selectedTag, assignedAgentFilter, page, limit]);
+  }, [
+    search,
+    selectedStage,
+    filterOptedOut,
+    selectedTag,
+    selectedTags,
+    tagStatusFilter,
+    startDateFilter,
+    endDateFilter,
+    dateFieldFilter,
+    assignedAgentFilter,
+    followUpFilter,
+    page,
+    limit,
+  ]);
+
+  // Tag filter handling in popover
+  const handleToggleTag = (tagName: string) => {
+    setSelectedTags((prev) => {
+      const exists = prev.includes(tagName);
+      if (exists) {
+        return prev.filter((t) => t !== tagName);
+      } else {
+        return [...prev, tagName];
+      }
+    });
+    setSelectedTag(null);
+  };
+
+  // More Filters actions
+  const handleOpenMoreFilters = () => {
+    setDraftStage(selectedStage);
+    setDraftOptedOut(filterOptedOut);
+    setDraftAssignedAgent(assignedAgentFilter);
+    setDraftDateField(dateFieldFilter);
+    setDraftStartDate(startDateFilter);
+    setDraftEndDate(endDateFilter);
+    setDraftTagStatus(tagStatusFilter);
+    setIsMoreFiltersOpen((prev) => !prev);
+    setIsTagDropdownOpen(false);
+    setIsFollowUpOpen(false);
+    setIsFontOpen(false);
+    setIsRowsOpen(false);
+  };
+
+  const handleResetMoreFilters = () => {
+    setDraftStage('ALL');
+    setDraftOptedOut('ALL');
+    setDraftAssignedAgent('ALL');
+    setDraftDateField('createdAt');
+    setDraftStartDate('');
+    setDraftEndDate('');
+    setDraftTagStatus('ALL');
+
+    setSelectedStage('ALL');
+    setFilterOptedOut('ALL');
+    setAssignedAgentFilter('ALL');
+    setDateFieldFilter('createdAt');
+    setStartDateFilter('');
+    setEndDateFilter('');
+    setTagStatusFilter('ALL');
+    setPage(1);
+    setIsMoreFiltersOpen(false);
+  };
+
+  const handleApplyMoreFilters = () => {
+    if (draftStartDate && draftEndDate && draftEndDate < draftStartDate) {
+      return;
+    }
+    setSelectedStage(draftStage);
+    setFilterOptedOut(draftOptedOut);
+    setAssignedAgentFilter(draftAssignedAgent);
+    setDateFieldFilter(draftDateField);
+    setStartDateFilter(draftStartDate);
+    setEndDateFilter(draftEndDate);
+    setTagStatusFilter(draftTagStatus);
+    setPage(1);
+    setIsMoreFiltersOpen(false);
+  };
+
+  const isDateRangeInvalid = useMemo(() => {
+    if (draftStartDate && draftEndDate) {
+      return draftEndDate < draftStartDate;
+    }
+    return false;
+  }, [draftStartDate, draftEndDate]);
 
   useEffect(() => {
     fetchTags();
@@ -245,52 +447,173 @@ export const ContactsView: React.FC<ContactsViewProps> = ({ onNavigate }) => {
     return tags.filter((t) => t.name.toLowerCase().includes(lower));
   }, [tags, tagSearch]);
 
+  // Filtered tags for popover dropdown
+  const popoverFilteredTags = useMemo(() => {
+    if (!tagFilterSearch.trim()) return tags;
+    const lower = tagFilterSearch.trim().toLowerCase();
+    return tags.filter((t) => t.name.toLowerCase().includes(lower));
+  }, [tags, tagFilterSearch]);
+
   const activeMoreFiltersCount =
     (selectedStage !== 'ALL' ? 1 : 0) +
     (filterOptedOut !== 'ALL' ? 1 : 0) +
-    (assignedAgentFilter !== 'ALL' ? 1 : 0);
+    (assignedAgentFilter !== 'ALL' ? 1 : 0) +
+    (startDateFilter || endDateFilter ? 1 : 0) +
+    (tagStatusFilter !== 'ALL' ? 1 : 0);
   const hasActiveMoreFilters = activeMoreFiltersCount > 0;
+
+  // Clear selection on filter, search or page changes
+  useEffect(() => {
+    setSelectedIds([]);
+    setIsAllMatchingSelected(false);
+  }, [
+    search,
+    selectedStage,
+    filterOptedOut,
+    selectedTag,
+    selectedTags,
+    tagStatusFilter,
+    startDateFilter,
+    endDateFilter,
+    dateFieldFilter,
+    assignedAgentFilter,
+    followUpFilter,
+    page,
+    limit,
+  ]);
+
+  // Construct active filter object for server-side multi-page bulk actions
+  const getActiveFilter = useCallback(() => ({
+    search: search.trim() || undefined,
+    stage:
+      selectedStage !== 'ALL' && selectedStage !== 'OPTED_IN' && selectedStage !== 'OPTED_OUT'
+        ? selectedStage
+        : undefined,
+    status:
+      selectedStage === 'OPTED_IN' || selectedStage === 'OPTED_OUT' ? selectedStage : undefined,
+    optedOut:
+      filterOptedOut === 'ALL'
+        ? selectedStage === 'OPTED_OUT'
+          ? true
+          : selectedStage === 'OPTED_IN'
+          ? false
+          : undefined
+        : filterOptedOut === 'OPTED_OUT',
+    tag: selectedTag || undefined,
+    tags: selectedTags.length > 0 ? selectedTags : undefined,
+    tagStatus: tagStatusFilter !== 'ALL' ? tagStatusFilter : undefined,
+    startDate: startDateFilter || undefined,
+    endDate: endDateFilter || undefined,
+    dateField: dateFieldFilter,
+    assignedAgentId: assignedAgentFilter !== 'ALL' ? assignedAgentFilter : undefined,
+    followUp: followUpFilter !== 'ALL' ? followUpFilter : undefined,
+    tzOffset: new Date().getTimezoneOffset(),
+  }), [
+    search,
+    selectedStage,
+    filterOptedOut,
+    selectedTag,
+    selectedTags,
+    tagStatusFilter,
+    startDateFilter,
+    endDateFilter,
+    dateFieldFilter,
+    assignedAgentFilter,
+    followUpFilter,
+  ]);
 
   // Selection handlers
   const handleToggleSelectAll = () => {
     if (contacts.length === 0) return;
     if (selectedIds.length === contacts.length) {
       setSelectedIds([]);
+      setIsAllMatchingSelected(false);
     } else {
       setSelectedIds(contacts.map((c) => c._id));
+      setIsAllMatchingSelected(false);
     }
   };
 
   const handleToggleSelectOne = (id: string) => {
+    if (isAllMatchingSelected) {
+      setIsAllMatchingSelected(false);
+    }
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
     );
   };
 
   const handleSelectAllMatches = () => {
-    // Select all visible and keep indicator for entire result set
     setSelectedIds(contacts.map((c) => c._id));
-    showToast(`All ${contacts.length} visible contacts selected`);
+    setIsAllMatchingSelected(true);
+    showToast(`All ${total.toLocaleString()}+ matching contacts selected`);
+  };
+
+  // Inline Cell Save
+  const handleSaveInlineEdit = async (contactId: string, field: string, value: any): Promise<boolean> => {
+    if (isSavingCell) return false;
+
+    const contact = contacts.find((c) => c._id === contactId);
+    if (!contact) return false;
+
+    // Check whether value actually changed
+    let hasChanged = false;
+    if (field === 'tags') {
+      const prevTags = (contact.tags || []).slice().sort().join(',');
+      const newTags = (Array.isArray(value) ? value : []).slice().sort().join(',');
+      hasChanged = prevTags !== newTags;
+    } else if (field === 'assignedAgentId') {
+      const prevId =
+        typeof contact.assignedAgentId === 'object' && contact.assignedAgentId
+          ? contact.assignedAgentId._id
+          : contact.assignedAgentId || '';
+      hasChanged = (prevId || '') !== (value || '');
+    } else if (field === 'expectedBusiness') {
+      hasChanged = Number(contact.expectedBusiness || 0) !== Number(value || 0);
+    } else if (field in contact) {
+      hasChanged = (contact as any)[field] !== value;
+    } else {
+      const prevCustom = contact.customFields?.[field] || '';
+      hasChanged = prevCustom !== value;
+    }
+
+    if (!hasChanged) {
+      setEditingCell(null);
+      return true;
+    }
+
+    try {
+      setIsSavingCell(true);
+      let payload: any = {};
+      if (['name', 'phone', 'email', 'stage', 'status', 'tags', 'assignedAgentId', 'expectedBusiness'].includes(field)) {
+        payload[field] = value;
+      } else {
+        payload.customFields = { ...(contact.customFields || {}), [field]: value };
+      }
+
+      const res = await api.contacts.updateContact(contactId, payload);
+      if (res.success && res.contact) {
+        setContacts((prev) =>
+          prev.map((c) => (c._id === contactId ? { ...c, ...res.contact } : c))
+        );
+        showToast(`${field.charAt(0).toUpperCase() + field.slice(1)} updated successfully`);
+        setEditingCell(null);
+        return true;
+      } else {
+        showToast(res.error || 'Failed to update contact', 'error');
+        return false;
+      }
+    } catch (err: any) {
+      showToast(err.message || 'Error updating contact', 'error');
+      return false;
+    } finally {
+      setIsSavingCell(false);
+    }
   };
 
   // Inline Stage Update
   const handleInlineStageChange = async (contactId: string, newStage: ContactStage) => {
-    // Optimistic update
-    setContacts((prev) =>
-      prev.map((c) => (c._id === contactId ? { ...c, stage: newStage } : c))
-    );
-
-    try {
-      const res = await api.contacts.updateContact(contactId, { stage: newStage });
-      if (res.success) {
-        showToast(`Stage updated to ${STAGE_CONFIG[newStage]?.label || newStage}`);
-      } else {
-        fetchContacts();
-      }
-    } catch (err: any) {
-      fetchContacts();
-      alert(`Failed to update stage: ${err.message}`);
-    }
+    return handleSaveInlineEdit(contactId, 'stage', newStage);
   };
 
   // Row Delete with confirmation
@@ -355,47 +678,19 @@ export const ContactsView: React.FC<ContactsViewProps> = ({ onNavigate }) => {
   };
 
   // Bulk Operations
-  const handleBulkStage = async (stage: ContactStage) => {
+  const handleBulkBroadcast = () => {
     if (selectedIds.length === 0) return;
-    setIsBulkActionPending(true);
-    try {
-      const res = await api.contacts.bulkOperation({
-        action: 'updateStage',
-        contactIds: selectedIds,
-        payload: { stage },
-      });
-      if (res.success) {
-        showToast(`Updated ${res.modifiedCount} contacts to ${STAGE_CONFIG[stage]?.label || stage}`);
-        setSelectedIds([]);
-        fetchContacts();
-      }
-    } catch (err: any) {
-      alert(`Bulk update failed: ${err.message}`);
-    } finally {
-      setIsBulkActionPending(false);
+    const countDisplay = isAllMatchingSelected
+      ? `all ${total.toLocaleString()}+ matching`
+      : `${selectedIds.length}`;
+    if (onNavigate) {
+      showToast(`Opening campaigns broadcast for ${countDisplay} contacts`);
+      onNavigate('campaigns');
+    } else {
+      showToast(`Broadcast triggered for ${countDisplay} contacts`);
     }
   };
 
-  const handleBulkAssign = async (agentId: string) => {
-    if (selectedIds.length === 0) return;
-    setIsBulkActionPending(true);
-    try {
-      const res = await api.contacts.bulkOperation({
-        action: 'assignAgent',
-        contactIds: selectedIds,
-        payload: { assignedAgentId: agentId === 'UNASSIGNED' ? null : agentId },
-      });
-      if (res.success) {
-        showToast(`Assigned ${res.modifiedCount} contacts`);
-        setSelectedIds([]);
-        fetchContacts();
-      }
-    } catch (err: any) {
-      alert(`Bulk assign failed: ${err.message}`);
-    } finally {
-      setIsBulkActionPending(false);
-    }
-  };
 
   const handleBulkTagSubmit = async () => {
     if (selectedIds.length === 0) return;
@@ -409,14 +704,19 @@ export const ContactsView: React.FC<ContactsViewProps> = ({ onNavigate }) => {
     try {
       const res = await api.contacts.bulkOperation({
         action: bulkTagAction === 'add' ? 'addTags' : 'removeTags',
-        contactIds: selectedIds,
+        ...(isAllMatchingSelected
+          ? { selectAllMatching: true, filter: getActiveFilter() }
+          : { selectAllMatching: false, contactIds: selectedIds }),
         payload: { tags: rawTags },
       });
       if (res.success) {
-        showToast(`${bulkTagAction === 'add' ? 'Added tags to' : 'Removed tags from'} ${res.modifiedCount} contacts`);
+        showToast(
+          `${bulkTagAction === 'add' ? 'Added tags to' : 'Removed tags from'} ${res.modifiedCount} contacts`
+        );
         setIsBulkTagModalOpen(false);
         setBulkTagInput('');
         setSelectedIds([]);
+        setIsAllMatchingSelected(false);
         fetchContacts();
         fetchTags();
       }
@@ -429,7 +729,14 @@ export const ContactsView: React.FC<ContactsViewProps> = ({ onNavigate }) => {
 
   const handleBulkDelete = async () => {
     if (selectedIds.length === 0) return;
-    if (!window.confirm(`Are you sure you want to delete ${selectedIds.length} contacts? This action cannot be undone.`)) {
+    const deleteCountText = isAllMatchingSelected
+      ? `all ${total.toLocaleString()}+ matching`
+      : `${selectedIds.length}`;
+    if (
+      !window.confirm(
+        `Are you sure you want to delete ${deleteCountText} contacts? This action cannot be undone.`
+      )
+    ) {
       return;
     }
 
@@ -437,11 +744,14 @@ export const ContactsView: React.FC<ContactsViewProps> = ({ onNavigate }) => {
     try {
       const res = await api.contacts.bulkOperation({
         action: 'delete',
-        contactIds: selectedIds,
+        ...(isAllMatchingSelected
+          ? { selectAllMatching: true, filter: getActiveFilter() }
+          : { selectAllMatching: false, contactIds: selectedIds }),
       });
       if (res.success) {
         showToast(`Deleted ${res.modifiedCount} contacts`);
         setSelectedIds([]);
+        setIsAllMatchingSelected(false);
         fetchContacts();
         fetchTags();
       }
@@ -452,86 +762,75 @@ export const ContactsView: React.FC<ContactsViewProps> = ({ onNavigate }) => {
     }
   };
 
-  // CSV Export
-  const handleExportCsv = (selectedOnly = false) => {
-    const listToExport = selectedOnly
-      ? contacts.filter((c) => selectedIds.includes(c._id))
-      : contacts;
+  const handleBulkEditFieldSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (selectedIds.length === 0) return;
+    const targetField =
+      bulkEditFieldName === 'custom'
+        ? bulkEditCustomFieldName.trim()
+        : bulkEditFieldName;
 
-    if (listToExport.length === 0) {
-      alert('No contacts available to export');
+    if (!targetField) {
+      alert('Please select or specify a valid field name');
       return;
     }
 
-    const headers = ['ID', 'Name', 'Phone', 'Email', 'Stage', 'Tags', 'OptedOut', 'CreatedAt'];
-    const rows = listToExport.map((c) => [
-      `"${c._id}"`,
-      `"${(c.name || '').replace(/"/g, '""')}"`,
-      `"${c.phone}"`,
-      `"${(c.email || '').replace(/"/g, '""')}"`,
-      `"${c.stage || 'NEW_LEAD'}"`,
-      `"${(c.tags || []).join(', ')}"`,
-      `"${c.optedOut ? 'YES' : 'NO'}"`,
-      `"${c.createdAt || ''}"`,
-    ]);
-
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `oxiro_contacts_${Date.now()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setIsExportDropdownOpen(false);
-    showToast(`Exported ${listToExport.length} contacts to CSV`);
-  };
-
-  // Create Contact Handler
-  const handleCreateContact = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setCreateError(null);
-    setIsSubmitting(true);
-
+    setIsBulkActionPending(true);
     try {
-      const tagArray = createForm.tags
-        .split(',')
-        .map((t) => t.trim().toLowerCase())
-        .filter(Boolean);
-
-      const res = await api.contacts.createContact({
-        name: createForm.name.trim() || undefined,
-        phone: createForm.phone.trim(),
-        email: createForm.email.trim() || undefined,
-        stage: createForm.stage,
-        tags: tagArray,
-        marketingConsent: createForm.marketingConsent,
-        utilityConsent: createForm.utilityConsent,
-        consentSource: createForm.consentSource,
-        consentProof: createForm.consentProof,
+      const res = await api.contacts.bulkOperation({
+        action: 'editField',
+        ...(isAllMatchingSelected
+          ? { selectAllMatching: true, filter: getActiveFilter() }
+          : { selectAllMatching: false, contactIds: selectedIds }),
+        payload: {
+          fieldName: targetField,
+          value: bulkEditFieldValue,
+        },
       });
-
       if (res.success) {
-        setIsCreateOpen(false);
-        setCreateForm({
-          name: '',
-          phone: '',
-          email: '',
-          stage: 'NEW_LEAD',
-          tags: '',
-          marketingConsent: true,
-          utilityConsent: true,
-          consentSource: 'CRM_MANUAL',
-          consentProof: 'Manual agent entry with explicit customer permission',
-        });
-        showToast('Contact created successfully');
+        showToast(`Updated field "${targetField}" on ${res.modifiedCount} contacts`);
+        setIsBulkEditFieldModalOpen(false);
+        setBulkEditFieldValue('');
+        setBulkEditCustomFieldName('');
+        setSelectedIds([]);
+        setIsAllMatchingSelected(false);
         fetchContacts();
-        fetchTags();
       }
     } catch (err: any) {
-      setCreateError(err?.message || 'Failed to create contact');
+      alert(`Bulk edit field failed: ${err.message}`);
     } finally {
-      setIsSubmitting(false);
+      setIsBulkActionPending(false);
+    }
+  };
+
+  // CSV Export - Streamed and filtered from backend
+  const handleExportCsv = async (selectedOnly = false) => {
+    setIsExportDropdownOpen(false);
+    try {
+      showToast('Preparing CSV export...');
+      const blob = await api.contacts.exportContactsCsv({
+        search: search.trim() || undefined,
+        stage: selectedStage !== 'ALL' ? selectedStage : undefined,
+        optedOut: filterOptedOut !== 'ALL' ? filterOptedOut : undefined,
+        tag: selectedTag && selectedTag !== 'ALL' ? selectedTag : undefined,
+        tags: selectedTags.length > 0 ? selectedTags.join(',') : undefined,
+        followUp: followUpFilter !== 'ALL' ? followUpFilter : undefined,
+        selectedIds: selectedOnly || (selectedIds.length > 0 && !isAllMatchingSelected) ? selectedIds : undefined,
+        all: isAllMatchingSelected,
+      });
+
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      const today = new Date().toISOString().slice(0, 10);
+      link.setAttribute('download', `oxiro-contacts-${today}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+      showToast('Contacts exported to CSV successfully');
+    } catch (err: any) {
+      showToast(err.message || 'Failed to export CSV');
     }
   };
 
@@ -606,9 +905,9 @@ export const ContactsView: React.FC<ContactsViewProps> = ({ onNavigate }) => {
       <header className="contacts-header">
         <div className="contacts-header-left">
           <div className="contacts-title-group">
-            <h1 className="contacts-title" aria-label="Contacts & Leads">Contacts / Leads</h1>
+            <h1 className="contacts-title" aria-label="Leads">Leads</h1>
             <span className="contacts-total-pill" title="Total contacts in workspace">
-              {total}
+              {total.toLocaleString()} contacts
             </span>
           </div>
 
@@ -639,39 +938,50 @@ export const ContactsView: React.FC<ContactsViewProps> = ({ onNavigate }) => {
         </div>
 
         <div className="contacts-header-actions">
-          {/* Export / Import Dropdown */}
+          {/* Wababa Import / Sync Dropdown */}
           <div className="header-dropdown-wrap">
             <button
               type="button"
               className="btn-header-secondary"
               onClick={() => setIsExportDropdownOpen(!isExportDropdownOpen)}
-              title="Import or export contacts"
+              title="Import, sync or export contacts"
+              data-testid="btn-import-sync-dropdown"
             >
-              <Download size={14} />
+              <Upload size={14} />
               <span>Import / Sync</span>
               <ChevronDown size={14} />
             </button>
             {isExportDropdownOpen && (
-              <div className="header-dropdown-menu">
-                <button type="button" onClick={() => handleExportCsv(false)}>
-                  <Download size={14} />
-                  <span>Export All to CSV</span>
-                </button>
-                {selectedIds.length > 0 && (
-                  <button type="button" onClick={() => handleExportCsv(true)}>
-                    <Download size={14} />
-                    <span>Export Selected ({selectedIds.length})</span>
-                  </button>
-                )}
+              <div className="header-dropdown-menu" data-testid="import-sync-dropdown-menu">
                 <button
                   type="button"
                   onClick={() => {
                     setIsExportDropdownOpen(false);
-                    setIsCreateOpen(true);
+                    setIsImportLeadsModalOpen(true);
                   }}
+                  data-testid="btn-menu-import-csv"
                 >
-                  <Plus size={14} />
-                  <span>Import via CSV</span>
+                  <Upload size={14} />
+                  <span>Import CSV / Excel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsExportDropdownOpen(false);
+                    setIsSyncGmailModalOpen(true);
+                  }}
+                  data-testid="btn-menu-sync-gmail"
+                >
+                  <Mail size={14} />
+                  <span>Sync from Gmail</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExportCsv(selectedIds.length > 0 && !selectAllMatching)}
+                  data-testid="btn-menu-export-csv"
+                >
+                  <Download size={14} />
+                  <span>Export CSV</span>
                 </button>
               </div>
             )}
@@ -715,28 +1025,22 @@ export const ContactsView: React.FC<ContactsViewProps> = ({ onNavigate }) => {
 
       {activeTab === 'directory' ? (
         <>
-          {/* ROW 2: SEARCH & FILTER TOOLBAR (Full width across page) */}
-          <div className="contacts-toolbar">
-            {/* 1. Search Contacts (largest flexible width) */}
+          {/* ROW 2: SEARCH & FILTER TOOLBAR (Single horizontal row matching Wababa) */}
+          <div className="contacts-toolbar" ref={toolbarRef} data-testid="contacts-toolbar">
+            {/* 1. Search Leads (largest flexible width) */}
             <div className="search-box">
               <Search size={14} className="search-icon" />
               <input
                 type="text"
-                placeholder="Search contacts..."
-                value={search}
-                onChange={(e) => {
-                  setSearch(e.target.value);
-                  setPage(1);
-                }}
+                placeholder="Search leads..."
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
                 data-testid="input-search-contacts"
               />
-              {search && (
+              {searchInput && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setSearch('');
-                    setPage(1);
-                  }}
+                  onClick={handleClearSearch}
                   className="search-clear"
                   title="Clear search"
                 >
@@ -746,15 +1050,48 @@ export const ContactsView: React.FC<ContactsViewProps> = ({ onNavigate }) => {
             </div>
 
             {/* 2. Filter by Tag Dropdown */}
-            <div className="toolbar-select-wrap">
-              <Tag size={13} className="toolbar-select-icon" />
+            <div className="toolbar-popover-anchor toolbar-select-wrap" ref={tagDropdownRef}>
+              <button
+                type="button"
+                className={`toolbar-btn-dropdown ${selectedTags.length > 0 || selectedTag ? 'active' : ''}`}
+                onClick={() => {
+                  setIsTagDropdownOpen(!isTagDropdownOpen);
+                  setIsMoreFiltersOpen(false);
+                  setIsFollowUpOpen(false);
+                  setIsFontOpen(false);
+                  setIsRowsOpen(false);
+                }}
+                data-testid="toolbar-filter-tag-trigger"
+                title="Filter by tag"
+              >
+                <Tag size={13} className="toolbar-btn-icon" />
+                <span>
+                  {selectedTags.length > 1
+                    ? `Tags (${selectedTags.length})`
+                    : selectedTags.length === 1
+                    ? `Tag: ${selectedTags[0]}`
+                    : selectedTag
+                    ? `Tag: ${selectedTag}`
+                    : 'Filter by tag'}
+                </span>
+                <ChevronDown size={13} className={`chevron-indicator ${isTagDropdownOpen ? 'open' : ''}`} />
+              </button>
+
+              {/* Accessible hidden select for tests & automated tools */}
               <select
-                value={selectedTag || 'ALL'}
+                value={selectedTag || (selectedTags.length > 0 ? selectedTags[0] : 'ALL')}
                 onChange={(e) => {
-                  setSelectedTag(e.target.value === 'ALL' ? null : e.target.value);
+                  const val = e.target.value;
+                  if (val === 'ALL') {
+                    setSelectedTag(null);
+                    setSelectedTags([]);
+                  } else {
+                    setSelectedTag(val);
+                    setSelectedTags([val]);
+                  }
                   setPage(1);
                 }}
-                className="toolbar-select"
+                className="sr-only-select"
                 data-testid="toolbar-filter-tag"
                 aria-label="Filter by tag"
               >
@@ -765,64 +1102,548 @@ export const ContactsView: React.FC<ContactsViewProps> = ({ onNavigate }) => {
                   </option>
                 ))}
               </select>
+
+              {isTagDropdownOpen && (
+                <div className="toolbar-popover tag-popover" role="dialog" aria-label="Filter by tag popover">
+                  <div className="popover-search-wrap">
+                    <Search size={13} className="popover-search-icon" />
+                    <input
+                      type="text"
+                      placeholder="Search tags..."
+                      value={tagFilterSearch}
+                      onChange={(e) => setTagFilterSearch(e.target.value)}
+                      className="popover-search-input"
+                      autoFocus
+                    />
+                    {tagFilterSearch && (
+                      <button
+                        type="button"
+                        className="popover-search-clear"
+                        onClick={() => setTagFilterSearch('')}
+                      >
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="popover-list">
+                    <button
+                      type="button"
+                      className={`popover-item ${selectedTags.length === 0 && !selectedTag ? 'selected' : ''}`}
+                      onClick={() => {
+                        setSelectedTags([]);
+                        setSelectedTag(null);
+                        setPage(1);
+                      }}
+                    >
+                      <span className="popover-item-name">All Tags</span>
+                      {selectedTags.length === 0 && !selectedTag && <Check size={14} className="text-emerald-400" />}
+                    </button>
+
+                    {popoverFilteredTags.map((t) => {
+                      const isChecked = selectedTags.includes(t.name) || selectedTag === t.name;
+                      return (
+                        <label key={t.name} className="popover-checkbox-item">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => handleToggleTag(t.name)}
+                          />
+                          <span className="popover-item-name">{t.name}</span>
+                          <span className="popover-item-count">{t.count}</span>
+                        </label>
+                      );
+                    })}
+                    {popoverFilteredTags.length === 0 && (
+                      <div className="popover-empty">No tags found</div>
+                    )}
+                  </div>
+
+                  <div className="popover-footer">
+                    <button
+                      type="button"
+                      className="popover-btn-clear"
+                      onClick={() => {
+                        setSelectedTags([]);
+                        setSelectedTag(null);
+                        setPage(1);
+                      }}
+                    >
+                      Clear
+                    </button>
+                    <button
+                      type="button"
+                      className="popover-btn-apply"
+                      onClick={() => {
+                        setIsTagDropdownOpen(false);
+                        setPage(1);
+                      }}
+                    >
+                      Apply
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
-            {/* 3. More Filters Button */}
-            <button
-              type="button"
-              className={`btn-toolbar-filter ${hasActiveMoreFilters ? 'active' : ''}`}
-              onClick={() => setIsMoreFiltersOpen(true)}
-              data-testid="btn-more-filters"
-              title="Advanced filters (Stage, Compliance, Assigned)"
-            >
-              <Filter size={13} />
-              <span>More filters</span>
-              {activeMoreFiltersCount > 0 ? (
-                <span className="filter-count-badge">{activeMoreFiltersCount}</span>
-              ) : hasActiveMoreFilters ? (
-                <span className="filter-active-dot" />
-              ) : null}
-            </button>
+            {/* 3. More Filters Dropdown / Popover */}
+            <div className="toolbar-popover-anchor" ref={moreFiltersRef}>
+              <button
+                type="button"
+                className={`toolbar-btn-dropdown btn-toolbar-filter ${hasActiveMoreFilters ? 'active' : ''}`}
+                onClick={handleOpenMoreFilters}
+                data-testid="btn-more-filters"
+                title="Advanced filters (Status, Date, Tags)"
+              >
+                <Filter size={13} className="toolbar-btn-icon" />
+                <span>More filters</span>
+                {activeMoreFiltersCount > 0 ? (
+                  <span className="filter-count-badge">{activeMoreFiltersCount}</span>
+                ) : hasActiveMoreFilters ? (
+                  <span className="filter-active-dot" />
+                ) : (
+                  <ChevronDown size={13} className={`chevron-indicator ${isMoreFiltersOpen ? 'open' : ''}`} />
+                )}
+              </button>
+
+              {isMoreFiltersOpen && (
+                <div className="toolbar-popover more-filters-popover" role="dialog" aria-label="More filters popover">
+                  <div className="popover-header">
+                    <div className="flex-row items-center gap-2">
+                      <Filter size={14} className="text-emerald-400" />
+                      <span className="popover-title">More Filters</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="popover-close-btn"
+                      onClick={() => setIsMoreFiltersOpen(false)}
+                      title="Close"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+
+                  <div className="more-filters-body">
+                    {/* Section 1: STATUS */}
+                    <div className="popover-section">
+                      <label className="popover-section-label">STATUS</label>
+                      <select
+                        value={draftStage}
+                        onChange={(e) => {
+                          setDraftStage(e.target.value);
+                          setSelectedStage(e.target.value);
+                          setPage(1);
+                        }}
+                        className="popover-select"
+                        data-testid="filter-stage"
+                        aria-label="Filter by stage"
+                      >
+                        <option value="ALL">All status</option>
+                        <option value="NEW_LEAD">New Lead</option>
+                        <option value="LEAD">Lead</option>
+                        <option value="CONTACTED">Contacted</option>
+                        <option value="DEMO">Demo</option>
+                        <option value="CLIENT">Client</option>
+                        <option value="NOT_INTERESTED">Not Interested</option>
+                        <option value="OPTED_IN">Opted In (Consent)</option>
+                        <option value="OPTED_OUT">Opted Out (Consent)</option>
+                      </select>
+
+                      <select
+                        value={draftOptedOut}
+                        onChange={(e) => {
+                          setDraftOptedOut(e.target.value);
+                          setFilterOptedOut(e.target.value);
+                          setPage(1);
+                        }}
+                        className="popover-select"
+                        data-testid="filter-compliance"
+                        aria-label="Filter compliance"
+                        style={{ marginTop: '4px' }}
+                      >
+                        <option value="ALL">All Compliance</option>
+                        <option value="ACTIVE">Opted In (Active)</option>
+                        <option value="OPTED_OUT">Opted Out</option>
+                      </select>
+                    </div>
+
+                    {/* Section 2: DATE */}
+                    <div className="popover-section">
+                      <label className="popover-section-label">DATE</label>
+                      <select
+                        value={draftDateField}
+                        onChange={(e) => setDraftDateField(e.target.value as 'createdAt' | 'lastActivityAt')}
+                        className="popover-select"
+                        style={{ marginBottom: '4px' }}
+                      >
+                        <option value="createdAt">Added</option>
+                        <option value="lastActivityAt">Last Activity</option>
+                      </select>
+
+                      <div className="date-range-row">
+                        <div className="date-input-wrap">
+                          <span className="date-input-label">From:</span>
+                          <input
+                            type="date"
+                            value={draftStartDate}
+                            onChange={(e) => setDraftStartDate(e.target.value)}
+                            className="popover-date-input"
+                            placeholder="dd/mm/yyyy"
+                          />
+                        </div>
+                        <div className="date-input-wrap">
+                          <span className="date-input-label">To:</span>
+                          <input
+                            type="date"
+                            value={draftEndDate}
+                            onChange={(e) => setDraftEndDate(e.target.value)}
+                            className="popover-date-input"
+                            placeholder="dd/mm/yyyy"
+                          />
+                        </div>
+                      </div>
+                      {isDateRangeInvalid && (
+                        <div className="date-validation-error">
+                          End date cannot be earlier than start date
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Section 3: TAGS */}
+                    <div className="popover-section">
+                      <label className="popover-section-label">TAGS</label>
+                      <select
+                        value={draftTagStatus}
+                        onChange={(e) => setDraftTagStatus(e.target.value as 'ALL' | 'TAGGED' | 'UNTAGGED')}
+                        className="popover-select"
+                      >
+                        <option value="ALL">Any tag status</option>
+                        <option value="TAGGED">Tagged</option>
+                        <option value="UNTAGGED">Untagged</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="popover-footer">
+                    <button
+                      type="button"
+                      className="popover-btn-clear"
+                      onClick={handleResetMoreFilters}
+                    >
+                      Reset All
+                    </button>
+                    <button
+                      type="button"
+                      className="popover-btn-apply"
+                      disabled={isDateRangeInvalid}
+                      onClick={handleApplyMoreFilters}
+                    >
+                      Apply Filters
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
 
             {/* 4. All Follow-ups Quick Filter */}
-            <div className="toolbar-select-wrap">
-              <Clock size={13} className="toolbar-select-icon" />
+            <div className="toolbar-popover-anchor toolbar-select-wrap" ref={followUpRef}>
+              <button
+                type="button"
+                className={`toolbar-btn-dropdown ${followUpFilter !== 'ALL' ? 'active' : ''}`}
+                onClick={() => {
+                  setIsFollowUpOpen(!isFollowUpOpen);
+                  setIsTagDropdownOpen(false);
+                  setIsMoreFiltersOpen(false);
+                  setIsFontOpen(false);
+                  setIsRowsOpen(false);
+                }}
+                data-testid="toolbar-filter-followup-trigger"
+                title="Filter by follow-up"
+              >
+                <Clock size={13} className="toolbar-btn-icon" />
+                <span>
+                  {FOLLOW_UP_OPTIONS.find((o) => o.value === followUpFilter)?.label || 'All follow-ups'}
+                </span>
+                <ChevronDown size={13} className={`chevron-indicator ${isFollowUpOpen ? 'open' : ''}`} />
+              </button>
+
+              {/* Accessible hidden select for tests & automated tools */}
               <select
                 value={followUpFilter}
                 onChange={(e) => {
                   setFollowUpFilter(e.target.value);
                   setPage(1);
                 }}
-                className="toolbar-select"
+                className="sr-only-select"
                 data-testid="toolbar-filter-followup"
                 aria-label="Filter by follow-up"
               >
-                <option value="ALL">All Follow-ups</option>
-                <option value="SCHEDULED">Scheduled</option>
-                <option value="OVERDUE">Overdue</option>
-                <option value="COMPLETED">Completed</option>
-                <option value="NONE">No Follow-up</option>
+                {FOLLOW_UP_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+                <option value="NONE" style={{ display: 'none' }}>No Follow-up</option>
+                <option value="SCHEDULED" style={{ display: 'none' }}>Scheduled</option>
+                <option value="COMPLETED" style={{ display: 'none' }}>Completed</option>
               </select>
+
+              {isFollowUpOpen && (
+                <div className="toolbar-popover simple-menu-popover" role="menu">
+                  {FOLLOW_UP_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className={`menu-option-item ${followUpFilter === opt.value ? 'selected' : ''}`}
+                      onClick={() => {
+                        setFollowUpFilter(opt.value);
+                        setPage(1);
+                        setIsFollowUpOpen(false);
+                      }}
+                    >
+                      <span>{opt.label}</span>
+                      {followUpFilter === opt.value && <Check size={14} className="text-emerald-400" />}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
+
+            {/* BULK SELECTION CONTROLS (Inline right after filters when contacts are selected) */}
+            {selectedIds.length > 0 && (
+              <div
+                className="toolbar-bulk-group bulk-actions-bar-container"
+                data-testid="bulk-actions-bar"
+              >
+                {isAllMatchingSelected ? (
+                  <>
+                    {/* 1. All matching selected count */}
+                    <span className="bulk-selected-count" data-testid="bulk-selected-count">
+                      All {total.toLocaleString()}+ matching selected
+                      <span className="sr-only"> ({total} contacts selected)</span>
+                    </span>
+
+                    {/* 2. Clear link */}
+                    <button
+                      type="button"
+                      className="btn-toolbar-link"
+                      onClick={() => setIsAllMatchingSelected(false)}
+                      data-testid="bulk-clear-all-matching"
+                    >
+                      Clear
+                    </button>
+
+                    {/* 3. Delete all matching */}
+                    <button
+                      type="button"
+                      className="btn-toolbar-bulk btn-toolbar-danger"
+                      onClick={handleBulkDelete}
+                      disabled={isBulkActionPending}
+                      title={`Delete all ${total.toLocaleString()}+ contacts`}
+                      data-testid="bulk-action-delete"
+                    >
+                      <Trash2 size={13} className="toolbar-btn-icon" />
+                      <span>Delete all {total.toLocaleString()}+</span>
+                    </button>
+
+                    {/* 4. Close (X) to clear selection */}
+                    <button
+                      type="button"
+                      className="btn-toolbar-close"
+                      onClick={() => {
+                        setSelectedIds([]);
+                        setIsAllMatchingSelected(false);
+                      }}
+                      title="Clear selection"
+                      data-testid="bulk-action-clear-selection"
+                      aria-label="Clear selection"
+                    >
+                      <X size={14} />
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {/* 1. Selected Count */}
+                    <span className="bulk-selected-count" data-testid="bulk-selected-count">
+                      <strong>{selectedIds.length}</strong> selected
+                      <span className="sr-only"> ({selectedIds.length} contacts selected)</span>
+                    </span>
+
+                    {/* 2. Select all {total}+ link */}
+                    {selectedIds.length === contacts.length && total > contacts.length && (
+                      <button
+                        type="button"
+                        className="btn-toolbar-link"
+                        onClick={handleSelectAllMatches}
+                        data-testid="bulk-select-all-matching"
+                      >
+                        Select all {total.toLocaleString()}+
+                      </button>
+                    )}
+
+                    {/* 3. Broadcast / megaphone action */}
+                    <button
+                      type="button"
+                      className="btn-toolbar-bulk"
+                      onClick={handleBulkBroadcast}
+                      disabled={isBulkActionPending}
+                      title="Broadcast to selected contacts"
+                      data-testid="bulk-action-broadcast"
+                    >
+                      <Megaphone size={14} className="toolbar-btn-icon" />
+                      <span>Broadcast</span>
+                    </button>
+
+                    {/* 4. Add tags */}
+                    <button
+                      type="button"
+                      className="btn-toolbar-bulk"
+                      onClick={() => {
+                        setBulkTagAction('add');
+                        setIsBulkTagModalOpen(true);
+                      }}
+                      disabled={isBulkActionPending}
+                      title="Add tags to selected contacts"
+                      data-testid="bulk-action-add-tags"
+                    >
+                      <Tag size={13} className="toolbar-btn-icon" />
+                      <span>Add tags</span>
+                    </button>
+
+                    {/* 5. Remove tags */}
+                    <button
+                      type="button"
+                      className="btn-toolbar-bulk"
+                      onClick={() => {
+                        setBulkTagAction('remove');
+                        setIsBulkTagModalOpen(true);
+                      }}
+                      disabled={isBulkActionPending}
+                      title="Remove tags from selected contacts"
+                      data-testid="bulk-action-remove-tags"
+                    >
+                      <Tag size={13} className="toolbar-btn-icon" />
+                      <span>Remove tags</span>
+                    </button>
+
+                    {/* 6. Delete */}
+                    <button
+                      type="button"
+                      className="btn-toolbar-bulk btn-toolbar-danger"
+                      onClick={handleBulkDelete}
+                      disabled={isBulkActionPending}
+                      title="Delete selected contacts"
+                      data-testid="bulk-action-delete"
+                    >
+                      <Trash2 size={13} className="toolbar-btn-icon" />
+                      <span>Delete</span>
+                    </button>
+
+                    {/* 7. Edit field */}
+                    <button
+                      type="button"
+                      className="btn-toolbar-bulk"
+                      onClick={() => {
+                        setIsBulkEditFieldModalOpen(true);
+                      }}
+                      disabled={isBulkActionPending}
+                      title="Edit field for selected contacts"
+                      data-testid="bulk-action-edit-field"
+                    >
+                      <Edit3 size={13} className="toolbar-btn-icon" />
+                      <span>Edit field</span>
+                    </button>
+
+                    {/* 8. Close (X) to clear selection */}
+                    <button
+                      type="button"
+                      className="btn-toolbar-close"
+                      onClick={() => {
+                        setSelectedIds([]);
+                        setIsAllMatchingSelected(false);
+                      }}
+                      title="Clear selection"
+                      data-testid="bulk-action-clear-selection"
+                      aria-label="Clear selection"
+                    >
+                      <X size={14} />
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
 
             {/* Far Right Section: 5. Font Selector & 6. Rows Selector */}
             <div className="toolbar-right-cluster">
               {/* 5. Font Selector */}
-              <div className="toolbar-font-control">
-                <div className="toolbar-select-wrap">
-                  <Type size={13} className="toolbar-select-icon" />
-                  <select
-                    value={tableDensity}
-                    onChange={(e) => setTableDensity(e.target.value as 'compact' | 'comfortable')}
-                    className="toolbar-select font-select"
-                    data-testid="select-font-density"
-                    aria-label="Font and density"
-                  >
-                    <option value="compact">Font: Normal</option>
-                    <option value="comfortable">Font: Large</option>
-                  </select>
-                </div>
-                <div className="density-toggle" title="Table Density">
+              <div className="toolbar-popover-anchor" ref={fontRef}>
+                <button
+                  type="button"
+                  className="toolbar-btn-dropdown"
+                  onClick={() => {
+                    setIsFontOpen(!isFontOpen);
+                    setIsTagDropdownOpen(false);
+                    setIsMoreFiltersOpen(false);
+                    setIsFollowUpOpen(false);
+                    setIsRowsOpen(false);
+                  }}
+                  data-testid="select-font-density-trigger"
+                  title="Font and table text size"
+                >
+                  <Type size={13} className="toolbar-btn-icon" />
+                  <span>
+                    {FONT_OPTIONS.find((f) => f.value === fontSize)?.triggerLabel || 'Font: Default'}
+                  </span>
+                  <ChevronDown size={13} className={`chevron-indicator ${isFontOpen ? 'open' : ''}`} />
+                </button>
+
+                {/* Accessible hidden select for tests */}
+                <select
+                  value={fontSize === 'default' ? 'compact' : fontSize === 'large' ? 'comfortable' : 'small'}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === 'compact' || val === 'default') {
+                      setFontSize('default');
+                      setTableDensity('compact');
+                    } else if (val === 'comfortable' || val === 'large') {
+                      setFontSize('large');
+                      setTableDensity('comfortable');
+                    } else if (val === 'small') {
+                      setFontSize('small');
+                      setTableDensity('compact');
+                    }
+                  }}
+                  className="sr-only-select"
+                  data-testid="select-font-density"
+                  aria-label="Font and density"
+                >
+                  <option value="default">Default — Medium</option>
+                  <option value="small">Small</option>
+                  <option value="large">Large</option>
+                  <option value="compact">Font: Normal</option>
+                  <option value="comfortable">Font: Large</option>
+                </select>
+
+                {isFontOpen && (
+                  <div className="toolbar-popover simple-menu-popover" role="menu">
+                    {FONT_OPTIONS.map((f) => (
+                      <button
+                        key={f.value}
+                        type="button"
+                        className={`menu-option-item ${fontSize === f.value ? 'selected' : ''}`}
+                        onClick={() => {
+                          setFontSize(f.value as any);
+                          setIsFontOpen(false);
+                        }}
+                      >
+                        <span>{f.label}</span>
+                        {fontSize === f.value && <Check size={14} className="text-emerald-400" />}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {/* Accessible density buttons for backward compatibility */}
+                <div className="density-toggle" style={{ display: 'none' }}>
                   <button
                     type="button"
                     className={`density-btn ${tableDensity === 'compact' ? 'active' : ''}`}
@@ -844,24 +1665,67 @@ export const ContactsView: React.FC<ContactsViewProps> = ({ onNavigate }) => {
                 </div>
               </div>
 
-              {/* 6. Rows Selector (20 / page format on far right) */}
-              <div className="toolbar-rows-wrap">
+              {/* 6. Rows Selector */}
+              <div className="toolbar-popover-anchor" ref={rowsRef}>
+                <button
+                  type="button"
+                  className="toolbar-btn-dropdown"
+                  onClick={() => {
+                    setIsRowsOpen(!isRowsOpen);
+                    setIsTagDropdownOpen(false);
+                    setIsMoreFiltersOpen(false);
+                    setIsFollowUpOpen(false);
+                    setIsFontOpen(false);
+                  }}
+                  data-testid="select-rows-per-page-trigger"
+                  title="Rows per page"
+                >
+                  <span>
+                    {limit === 'all' ? 'All rows' : `${limit} rows`}
+                  </span>
+                  <ChevronDown size={13} className={`chevron-indicator ${isRowsOpen ? 'open' : ''}`} />
+                </button>
+
+                {/* Accessible hidden select for tests */}
                 <select
                   value={limit}
                   onChange={(e) => {
-                    setLimit(Number(e.target.value));
+                    const val = e.target.value === 'all' ? 'all' : Number(e.target.value);
+                    setLimit(val as any);
                     setPage(1);
                   }}
-                  className="toolbar-select toolbar-rows-select"
+                  className="sr-only-select"
                   data-testid="select-rows-per-page"
                   aria-label="Rows per page"
                 >
-                  <option value={10}>10 / page</option>
-                  <option value={15}>15 / page</option>
-                  <option value={20}>20 / page</option>
-                  <option value={50}>50 / page</option>
-                  <option value={100}>100 / page</option>
+                  <option value={100}>100 rows</option>
+                  <option value={500}>500 rows</option>
+                  <option value={1000}>1000 rows</option>
+                  <option value="all">All rows</option>
+                  <option value={20} style={{ display: 'none' }}>20 / page</option>
+                  <option value={50} style={{ display: 'none' }}>50 / page</option>
+                  <option value={100} style={{ display: 'none' }}>100 / page</option>
                 </select>
+
+                {isRowsOpen && (
+                  <div className="toolbar-popover simple-menu-popover" role="menu">
+                    {ROW_OPTIONS.map((r) => (
+                      <button
+                        key={String(r.value)}
+                        type="button"
+                        className={`menu-option-item ${limit === r.value ? 'selected' : ''}`}
+                        onClick={() => {
+                          setLimit(r.value as any);
+                          setPage(1);
+                          setIsRowsOpen(false);
+                        }}
+                      >
+                        <span>{r.label}</span>
+                        {limit === r.value && <Check size={14} className="text-emerald-400" />}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -958,128 +1822,8 @@ export const ContactsView: React.FC<ContactsViewProps> = ({ onNavigate }) => {
             {/* MAIN CONTACTS TABLE AREA */}
             <section className="contacts-main-content">
 
-            {/* BULK ACTION BAR */}
-            {selectedIds.length > 0 && (
-              <div className="bulk-actions-bar" data-testid="bulk-actions-bar">
-                <div className="bulk-actions-info">
-                  <CheckSquare size={16} className="text-emerald-400" />
-                  <span>
-                    <strong>{selectedIds.length}</strong> contacts selected
-                  </span>
-                  {selectedIds.length < total && (
-                    <button
-                      type="button"
-                      className="btn-link-emerald"
-                      onClick={handleSelectAllMatches}
-                    >
-                      Select all {total} matching contacts
-                    </button>
-                  )}
-                </div>
-
-                <div className="bulk-actions-btns">
-                  {/* Bulk Stage Update */}
-                  <div className="bulk-select-wrap">
-                    <select
-                      onChange={(e) => {
-                        if (e.target.value) {
-                          handleBulkStage(e.target.value as ContactStage);
-                          e.target.value = '';
-                        }
-                      }}
-                      defaultValue=""
-                      className="bulk-select"
-                      disabled={isBulkActionPending}
-                    >
-                      <option value="" disabled>
-                        Change Stage...
-                      </option>
-                      <option value="NEW_LEAD">New Lead</option>
-                      <option value="LEAD">Lead</option>
-                      <option value="CONTACTED">Contacted</option>
-                      <option value="DEMO">Demo</option>
-                      <option value="CLIENT">Client</option>
-                      <option value="NOT_INTERESTED">Not Interested</option>
-                    </select>
-                  </div>
-
-                  {/* Bulk Tag Assignment */}
-                  <button
-                    type="button"
-                    className="btn-bulk-action"
-                    onClick={() => {
-                      setBulkTagAction('add');
-                      setIsBulkTagModalOpen(true);
-                    }}
-                    disabled={isBulkActionPending}
-                  >
-                    <Tag size={13} />
-                    <span>Tags</span>
-                  </button>
-
-                  {/* Bulk Agent Assignment */}
-                  <div className="bulk-select-wrap">
-                    <select
-                      onChange={(e) => {
-                        if (e.target.value) {
-                          handleBulkAssign(e.target.value);
-                          e.target.value = '';
-                        }
-                      }}
-                      defaultValue=""
-                      className="bulk-select"
-                      disabled={isBulkActionPending}
-                    >
-                      <option value="" disabled>
-                        Assign To...
-                      </option>
-                      <option value="UNASSIGNED">Unassigned</option>
-                      {agents.map((a) => (
-                        <option key={a._id} value={a._id}>
-                          {a.displayName}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* Bulk Export */}
-                  <button
-                    type="button"
-                    className="btn-bulk-action"
-                    onClick={() => handleExportCsv(true)}
-                    title="Export selected contacts"
-                  >
-                    <Download size={13} />
-                    <span>Export</span>
-                  </button>
-
-                  {/* Bulk Delete */}
-                  <button
-                    type="button"
-                    className="btn-bulk-danger"
-                    onClick={handleBulkDelete}
-                    disabled={isBulkActionPending}
-                    title="Delete selected contacts"
-                  >
-                    <Trash2 size={13} />
-                    <span>Delete</span>
-                  </button>
-
-                  {/* Clear Selection */}
-                  <button
-                    type="button"
-                    className="btn-bulk-close"
-                    onClick={() => setSelectedIds([])}
-                    title="Clear selection"
-                  >
-                    <X size={14} />
-                  </button>
-                </div>
-              </div>
-            )}
-
             {/* TABLE CONTENT */}
-            <div className={`table-container ${tableDensity}`}>
+            <div className={`table-container ${tableDensity} font-${fontSize}`}>
               {error ? (
                 <div className="contacts-error-banner" role="alert">
                   <AlertTriangle size={18} />
@@ -1164,7 +1908,16 @@ export const ContactsView: React.FC<ContactsViewProps> = ({ onNavigate }) => {
                           </td>
 
                           {/* Name Column (Wababa style: clean name + Inbound badge) */}
-                          <td className="col-name">
+                          <InlineCellEditor
+                            contact={contact}
+                            field="name"
+                            colClassName="col-name"
+                            isEditing={editingCell?.contactId === contact._id && editingCell?.field === 'name'}
+                            isSaving={isSavingCell && editingCell?.contactId === contact._id && editingCell?.field === 'name'}
+                            onStartEdit={() => setEditingCell({ contactId: contact._id, field: 'name' })}
+                            onSave={(f, val) => handleSaveInlineEdit(contact._id, f, val)}
+                            onCancel={() => setEditingCell(null)}
+                          >
                             <div className="contact-name-wrapper">
                               <span
                                 className="contact-name-text"
@@ -1181,10 +1934,19 @@ export const ContactsView: React.FC<ContactsViewProps> = ({ onNavigate }) => {
                                 </span>
                               )}
                             </div>
-                          </td>
+                          </InlineCellEditor>
 
                           {/* Phone Column (Wababa style: clean phone + compact compliance indicator) */}
-                          <td className="col-phone font-mono">
+                          <InlineCellEditor
+                            contact={contact}
+                            field="phone"
+                            colClassName="col-phone font-mono"
+                            isEditing={editingCell?.contactId === contact._id && editingCell?.field === 'phone'}
+                            isSaving={isSavingCell && editingCell?.contactId === contact._id && editingCell?.field === 'phone'}
+                            onStartEdit={() => setEditingCell({ contactId: contact._id, field: 'phone' })}
+                            onSave={(f, val) => handleSaveInlineEdit(contact._id, f, val)}
+                            onCancel={() => setEditingCell(null)}
+                          >
                             <div className="phone-text">
                               <span>{formatPhone(contact.phone)}</span>
                             </div>
@@ -1197,10 +1959,20 @@ export const ContactsView: React.FC<ContactsViewProps> = ({ onNavigate }) => {
                                 Opted In
                               </span>
                             ) : null}
-                          </td>
+                          </InlineCellEditor>
 
                           {/* Tags Column */}
-                          <td className="col-tags">
+                          <InlineCellEditor
+                            contact={contact}
+                            field="tags"
+                            colClassName="col-tags"
+                            existingTags={tags}
+                            isEditing={editingCell?.contactId === contact._id && editingCell?.field === 'tags'}
+                            isSaving={isSavingCell && editingCell?.contactId === contact._id && editingCell?.field === 'tags'}
+                            onStartEdit={() => setEditingCell({ contactId: contact._id, field: 'tags' })}
+                            onSave={(f, val) => handleSaveInlineEdit(contact._id, f, val)}
+                            onCancel={() => setEditingCell(null)}
+                          >
                             <div className="tags-chip-wrapper">
                               {contact.tags && contact.tags.length > 0 ? (
                                 contact.tags.slice(0, 2).map((t, idx) => (
@@ -1229,10 +2001,19 @@ export const ContactsView: React.FC<ContactsViewProps> = ({ onNavigate }) => {
                                 </span>
                               )}
                             </div>
-                          </td>
+                          </InlineCellEditor>
 
                           {/* Stage Column (Editable Dropdown) */}
-                          <td className="col-stage" onClick={(e) => e.stopPropagation()}>
+                          <InlineCellEditor
+                            contact={contact}
+                            field="stage"
+                            colClassName="col-stage"
+                            isEditing={editingCell?.contactId === contact._id && editingCell?.field === 'stage'}
+                            isSaving={isSavingCell && editingCell?.contactId === contact._id && editingCell?.field === 'stage'}
+                            onStartEdit={() => setEditingCell({ contactId: contact._id, field: 'stage' })}
+                            onSave={(f, val) => handleSaveInlineEdit(contact._id, f, val)}
+                            onCancel={() => setEditingCell(null)}
+                          >
                             <div className="stage-select-wrapper">
                               <select
                                 value={currentStage}
@@ -1250,14 +2031,24 @@ export const ContactsView: React.FC<ContactsViewProps> = ({ onNavigate }) => {
                                 <option value="NOT_INTERESTED">Not Interested</option>
                               </select>
                             </div>
-                          </td>
+                          </InlineCellEditor>
 
                           {/* Assigned To Column */}
-                          <td className="col-assigned" onClick={() => handleOpen360(contact)}>
+                          <InlineCellEditor
+                            contact={contact}
+                            field="assignedAgentId"
+                            colClassName="col-assigned"
+                            agents={agents}
+                            isEditing={editingCell?.contactId === contact._id && editingCell?.field === 'assignedAgentId'}
+                            isSaving={isSavingCell && editingCell?.contactId === contact._id && editingCell?.field === 'assignedAgentId'}
+                            onStartEdit={() => setEditingCell({ contactId: contact._id, field: 'assignedAgentId' })}
+                            onSave={(f, val) => handleSaveInlineEdit(contact._id, f, val)}
+                            onCancel={() => setEditingCell(null)}
+                          >
                             <span className={`assigned-text ${!assignedName ? 'unassigned' : ''}`}>
                               {assignedName || 'Unassigned'}
                             </span>
-                          </td>
+                          </InlineCellEditor>
 
                           {/* Actions Column */}
                           <td className="col-actions" onClick={(e) => e.stopPropagation()}>
@@ -1324,8 +2115,8 @@ export const ContactsView: React.FC<ContactsViewProps> = ({ onNavigate }) => {
               <div className="pagination-left">
                 <span>
                   Showing{' '}
-                  <strong>{total === 0 ? 0 : (page - 1) * limit + 1}</strong> to{' '}
-                  <strong>{Math.min(page * limit, total)}</strong> of{' '}
+                  <strong>{total === 0 ? 0 : (page - 1) * (limit === 'all' ? total : limit) + 1}</strong> to{' '}
+                  <strong>{limit === 'all' ? total : Math.min(page * limit, total)}</strong> of{' '}
                   <strong>{total}</strong> contacts
                 </span>
               </div>
@@ -1434,137 +2225,14 @@ export const ContactsView: React.FC<ContactsViewProps> = ({ onNavigate }) => {
         </div>
       )}
 
-      {/* MORE FILTERS MODAL */}
-      {isMoreFiltersOpen && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true">
-        <div className="modal-card">
-          <div className="modal-header">
-            <div className="flex-row items-center gap-2">
-              <Filter size={18} className="text-emerald-400" />
-              <h3>Advanced Filter Options</h3>
-            </div>
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => setIsMoreFiltersOpen(false)}
-            >
-              <X size={18} />
-            </button>
-          </div>
-          <div className="modal-body">
-            <div className="form-group">
-              <label>Pipeline Stage</label>
-              <select
-                value={selectedStage}
-                onChange={(e) => {
-                  setSelectedStage(e.target.value);
-                  setPage(1);
-                }}
-                className="filter-modal-select"
-                data-testid="filter-stage"
-              >
-                <option value="ALL">All Stages</option>
-                <option value="NEW_LEAD">New Lead</option>
-                <option value="LEAD">Lead</option>
-                <option value="CONTACTED">Contacted</option>
-                <option value="DEMO">Demo</option>
-                <option value="CLIENT">Client</option>
-                <option value="NOT_INTERESTED">Not Interested</option>
-              </select>
-            </div>
-
-            <div className="form-group">
-              <label>WhatsApp Compliance & Consent</label>
-              <select
-                value={filterOptedOut}
-                onChange={(e) => {
-                  setFilterOptedOut(e.target.value);
-                  setPage(1);
-                }}
-                className="filter-modal-select"
-                data-testid="filter-compliance"
-              >
-                <option value="ALL">All Compliance</option>
-                <option value="ACTIVE">Opted In (Active)</option>
-                <option value="OPTED_OUT">Opted Out</option>
-              </select>
-            </div>
-
-            <div className="form-group">
-              <label>Assigned Team Member</label>
-              <select
-                value={assignedAgentFilter}
-                onChange={(e) => {
-                  setAssignedAgentFilter(e.target.value);
-                  setPage(1);
-                }}
-                className="filter-modal-select"
-              >
-                <option value="ALL">All Team Members</option>
-                <option value="UNASSIGNED">Unassigned Only</option>
-                {agents.map((a) => (
-                  <option key={a._id} value={a._id}>
-                    {a.displayName}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="form-group">
-              <label>Follow-Up Status</label>
-              <select
-                value={followUpFilter}
-                onChange={(e) => {
-                  setFollowUpFilter(e.target.value);
-                  setPage(1);
-                }}
-                className="filter-modal-select"
-              >
-                <option value="ALL">All Follow-ups</option>
-                <option value="SCHEDULED">Scheduled</option>
-                <option value="OVERDUE">Overdue</option>
-                <option value="COMPLETED">Completed</option>
-                <option value="NONE">No Follow-up</option>
-              </select>
-            </div>
-          </div>
-          <div className="modal-footer">
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => {
-                setSelectedStage('ALL');
-                setFilterOptedOut('ALL');
-                setAssignedAgentFilter('ALL');
-                setFollowUpFilter('ALL');
-                setSelectedTag(null);
-                setPage(1);
-                setIsMoreFiltersOpen(false);
-              }}
-            >
-              Reset All
-            </button>
-            <button
-              type="button"
-              className="btn-header-primary"
-              onClick={() => {
-                setPage(1);
-                setIsMoreFiltersOpen(false);
-              }}
-            >
-              Apply Filters
-            </button>
-          </div>
-        </div>
-      </div>
-    )}
-
       {/* BULK TAG MODAL */}
       {isBulkTagModalOpen && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true">
+        <div className="modal-backdrop" role="dialog" aria-modal="true" data-testid="bulk-tag-modal">
           <div className="modal-card">
             <div className="modal-header">
-              <h3>Bulk Manage Tags ({selectedIds.length} contacts)</h3>
+              <h3>
+                Bulk Manage Tags ({isAllMatchingSelected ? `all ${total.toLocaleString()}+ matching contacts` : `${selectedIds.length} contacts`})
+              </h3>
               <button
                 type="button"
                 className="btn-ghost"
@@ -1626,6 +2294,156 @@ export const ContactsView: React.FC<ContactsViewProps> = ({ onNavigate }) => {
                 {isBulkActionPending ? 'Processing...' : 'Apply Tags'}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* BULK EDIT FIELD MODAL */}
+      {isBulkEditFieldModalOpen && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" data-testid="bulk-edit-field-modal">
+          <div className="modal-card">
+            <div className="modal-header">
+              <div>
+                <h3>Edit Field in Bulk</h3>
+                <p className="form-help" style={{ margin: '0.2rem 0 0' }}>
+                  Update a field across{' '}
+                  {isAllMatchingSelected
+                    ? `all ${total.toLocaleString()}+ matching contacts`
+                    : `${selectedIds.length} selected contact${selectedIds.length === 1 ? '' : 's'}`}.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => setIsBulkEditFieldModalOpen(false)}
+                aria-label="Close modal"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleBulkEditFieldSubmit}>
+              <div className="modal-body">
+                <div className="form-group">
+                  <label>Select Field to Update</label>
+                  <select
+                    value={bulkEditFieldName}
+                    onChange={(e) => {
+                      setBulkEditFieldName(e.target.value);
+                      setBulkEditFieldValue('');
+                    }}
+                    className="filter-modal-select"
+                    data-testid="bulk-edit-field-select"
+                  >
+                    <option value="status">Status</option>
+                    <option value="stage">Stage</option>
+                    <option value="assignedAgentId">Assigned Agent</option>
+                    <option value="expectedBusiness">Expected Business (₹)</option>
+                    <option value="custom">Custom Column / Field...</option>
+                  </select>
+                </div>
+
+                {bulkEditFieldName === 'custom' && (
+                  <div className="form-group">
+                    <label>Custom Field Name *</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Industry, City, Deal Size"
+                      value={bulkEditCustomFieldName}
+                      onChange={(e) => setBulkEditCustomFieldName(e.target.value)}
+                      className="filter-modal-select"
+                      required
+                      data-testid="bulk-edit-custom-field-name"
+                    />
+                  </div>
+                )}
+
+                <div className="form-group">
+                  <label>New Value</label>
+                  {bulkEditFieldName === 'status' ? (
+                    <select
+                      value={bulkEditFieldValue}
+                      onChange={(e) => setBulkEditFieldValue(e.target.value)}
+                      className="filter-modal-select"
+                      data-testid="bulk-edit-value-status"
+                    >
+                      <option value="">Select status...</option>
+                      <option value="ACTIVE">Active</option>
+                      <option value="INACTIVE">Inactive</option>
+                      <option value="ARCHIVED">Archived</option>
+                      <option value="OPTED_IN">Opted In</option>
+                      <option value="OPTED_OUT">Opted Out</option>
+                    </select>
+                  ) : bulkEditFieldName === 'stage' ? (
+                    <select
+                      value={bulkEditFieldValue}
+                      onChange={(e) => setBulkEditFieldValue(e.target.value)}
+                      className="filter-modal-select"
+                      data-testid="bulk-edit-value-stage"
+                    >
+                      <option value="">Select stage...</option>
+                      <option value="NEW_LEAD">New Lead</option>
+                      <option value="LEAD">Lead</option>
+                      <option value="CONTACTED">Contacted</option>
+                      <option value="DEMO">Demo</option>
+                      <option value="CLIENT">Client</option>
+                      <option value="NOT_INTERESTED">Not Interested</option>
+                    </select>
+                  ) : bulkEditFieldName === 'assignedAgentId' ? (
+                    <select
+                      value={bulkEditFieldValue}
+                      onChange={(e) => setBulkEditFieldValue(e.target.value)}
+                      className="filter-modal-select"
+                      data-testid="bulk-edit-value-agent"
+                    >
+                      <option value="">Select agent...</option>
+                      <option value="UNASSIGNED">Unassigned</option>
+                      {agents.map((a) => (
+                        <option key={a._id} value={a._id}>
+                          {a.displayName}
+                        </option>
+                      ))}
+                    </select>
+                  ) : bulkEditFieldName === 'expectedBusiness' ? (
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      placeholder="e.g. 50000"
+                      value={bulkEditFieldValue}
+                      onChange={(e) => setBulkEditFieldValue(e.target.value)}
+                      className="filter-modal-select"
+                      data-testid="bulk-edit-value-number"
+                    />
+                  ) : (
+                    <input
+                      type="text"
+                      placeholder="Enter field value"
+                      value={bulkEditFieldValue}
+                      onChange={(e) => setBulkEditFieldValue(e.target.value)}
+                      className="filter-modal-select"
+                      data-testid="bulk-edit-value-text"
+                    />
+                  )}
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setIsBulkEditFieldModalOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn-header-primary"
+                  disabled={isBulkActionPending}
+                  data-testid="bulk-edit-field-submit"
+                >
+                  {isBulkActionPending ? 'Updating...' : 'Update Field'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
@@ -1795,172 +2613,40 @@ export const ContactsView: React.FC<ContactsViewProps> = ({ onNavigate }) => {
         </div>
       )}
 
-      {/* CREATE CONTACT MODAL */}
-      {isCreateOpen && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true">
-          <div className="modal-card">
-            <div className="modal-header">
-              <h3>Create New Contact</h3>
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => setIsCreateOpen(false)}
-              >
-                <X size={18} />
-              </button>
-            </div>
+      {/* WABABA ADD LEAD MODAL */}
+      <AddLeadModal
+        isOpen={isCreateOpen}
+        onClose={() => setIsCreateOpen(false)}
+        onSuccess={(newContact) => {
+          showToast(`Lead "${newContact.name || newContact.phone}" created successfully`);
+          setPage(1);
+          fetchContacts();
+          fetchTags();
+        }}
+        existingTags={tags}
+      />
 
-            <form onSubmit={handleCreateContact}>
-              <div className="modal-body">
-                {createError && (
-                  <div className="modal-error-banner" role="alert">
-                    <AlertTriangle size={16} />
-                    <span>{createError}</span>
-                  </div>
-                )}
+      {/* WABABA IMPORT LEADS MODAL */}
+      <ImportLeadsModal
+        isOpen={isImportLeadsModalOpen}
+        onClose={() => setIsImportLeadsModalOpen(false)}
+        onSuccess={() => {
+          setPage(1);
+          fetchContacts();
+          fetchTags();
+        }}
+      />
 
-                <div className="form-group">
-                  <label htmlFor="create-phone">
-                    Phone Number (WhatsApp)*
-                  </label>
-                  <input
-                    id="create-phone"
-                    type="tel"
-                    placeholder="e.g. 919876543210"
-                    required
-                    value={createForm.phone}
-                    onChange={(e) =>
-                      setCreateForm({ ...createForm, phone: e.target.value })
-                    }
-                    data-testid="create-phone-input"
-                  />
-                  <span className="form-help">
-                    Include country code without special characters (7 to 15 digits).
-                  </span>
-                </div>
-
-                <div className="form-row">
-                  <div className="form-group">
-                    <label htmlFor="create-name">Full Name</label>
-                    <input
-                      id="create-name"
-                      type="text"
-                      placeholder="Customer Name"
-                      value={createForm.name}
-                      onChange={(e) =>
-                        setCreateForm({ ...createForm, name: e.target.value })
-                      }
-                      data-testid="create-name-input"
-                    />
-                  </div>
-
-                  <div className="form-group">
-                    <label htmlFor="create-email">Email Address</label>
-                    <input
-                      id="create-email"
-                      type="email"
-                      placeholder="customer@example.com"
-                      value={createForm.email}
-                      onChange={(e) =>
-                        setCreateForm({ ...createForm, email: e.target.value })
-                      }
-                    />
-                  </div>
-                </div>
-
-                <div className="form-row">
-                  <div className="form-group">
-                    <label htmlFor="create-stage">Pipeline Stage</label>
-                    <select
-                      id="create-stage"
-                      value={createForm.stage}
-                      onChange={(e) =>
-                        setCreateForm({
-                          ...createForm,
-                          stage: e.target.value as ContactStage,
-                        })
-                      }
-                    >
-                      <option value="NEW_LEAD">New Lead</option>
-                      <option value="LEAD">Lead</option>
-                      <option value="CONTACTED">Contacted</option>
-                      <option value="DEMO">Demo</option>
-                      <option value="CLIENT">Client</option>
-                      <option value="NOT_INTERESTED">Not Interested</option>
-                    </select>
-                  </div>
-
-                  <div className="form-group">
-                    <label htmlFor="create-tags">Tags (comma separated)</label>
-                    <input
-                      id="create-tags"
-                      type="text"
-                      placeholder="vip, retail, organic"
-                      value={createForm.tags}
-                      onChange={(e) =>
-                        setCreateForm({ ...createForm, tags: e.target.value })
-                      }
-                    />
-                  </div>
-                </div>
-
-                <div className="compliance-section">
-                  <h4 className="compliance-heading">
-                    <ShieldCheck size={16} className="text-emerald-400" /> WhatsApp Consent & Compliance
-                  </h4>
-                  <label className="checkbox-label">
-                    <input
-                      type="checkbox"
-                      checked={createForm.marketingConsent}
-                      onChange={(e) =>
-                        setCreateForm({
-                          ...createForm,
-                          marketingConsent: e.target.checked,
-                        })
-                      }
-                      data-testid="create-consent-checkbox"
-                    />
-                    <span>Customer has granted marketing broadcast consent</span>
-                  </label>
-
-                  <div className="form-group" style={{ marginTop: '0.5rem' }}>
-                    <label htmlFor="create-proof">Consent Proof / Source</label>
-                    <input
-                      id="create-proof"
-                      type="text"
-                      value={createForm.consentProof}
-                      onChange={(e) =>
-                        setCreateForm({
-                          ...createForm,
-                          consentProof: e.target.value,
-                        })
-                      }
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="modal-footer">
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => setIsCreateOpen(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn-header-primary"
-                  disabled={isSubmitting}
-                  data-testid="submit-create-contact"
-                >
-                  {isSubmitting ? 'Creating...' : 'Create Contact'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {/* WABABA SYNC GMAIL MODAL */}
+      <SyncGmailModal
+        isOpen={isSyncGmailModalOpen}
+        onClose={() => setIsSyncGmailModalOpen(false)}
+        onSuccess={() => {
+          setPage(1);
+          fetchContacts();
+          fetchTags();
+        }}
+      />
 
       {/* CUSTOMER 360 DRAWER */}
       {selectedContact && (

@@ -25,3 +25,5 @@ tmp_test_migration_manifest.json
 migration_manifest*.json
 oxiro_dryrun/
 oxiro-antigravity-setup.zip
+.supervisor.lock
+

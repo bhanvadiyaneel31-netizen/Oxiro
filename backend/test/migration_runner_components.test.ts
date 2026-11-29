@@ -187,8 +187,43 @@ test('▶ Migration Runner Components & Cryptographic Verification Suite', async
     await client.connect();
     const db = client.db('oxiro');
 
+    // Spy on db.listCollections to assert no operator filters ($in, $regex, etc.) are passed
+    const originalListCollections = db.listCollections.bind(db);
+    let operatorFilterDetected = false;
+    let operatorFilterDetails = '';
+    db.listCollections = function (filter?: any, options?: any) {
+      if (filter && typeof filter === 'object') {
+        const filterStr = JSON.stringify(filter);
+        if (filterStr.includes('$')) {
+          operatorFilterDetected = true;
+          operatorFilterDetails = filterStr;
+        }
+      }
+      return originalListCollections(filter, options);
+    };
+
     await provisionArchiveCollections(db);
     await validateArchiveCollectionSchemas(client, db);
+
+    // Strict assertion: zero listCollections calls may pass an operator filter
+    assert.equal(
+      operatorFilterDetected,
+      false,
+      `No listCollections call may pass an operator filter! Detected: ${operatorFilterDetails}`
+    );
+
+    // Idempotent rerun: calling provisionArchiveCollections with pre-existing empty collections must succeed
+    await provisionArchiveCollections(db);
+
+    // Negative check 1: if pre-existing archive collection is NOT empty, it must fail with clear error
+    await db.collection('archived_whatsappaccounts').insertOne({ dummy: 1 });
+    await assert.rejects(
+      async () => {
+        await provisionArchiveCollections(db);
+      },
+      /Pre-existing archive collection 'archived_whatsappaccounts' is not empty/
+    );
+    await db.collection('archived_whatsappaccounts').deleteOne({ dummy: 1 });
 
     // Assert zero persistent documents left
     const accCount = await db.collection('archived_whatsappaccounts').countDocuments({});

@@ -69,6 +69,7 @@ export const ConversationList: React.FC<ConversationListProps> = ({
 }) => {
   const [localSearch, setLocalSearch] = useState(searchQuery);
   const listHeaderRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [headerWidthMode, setHeaderWidthMode] = useState<'normal' | 'compact' | 'tight'>('normal');
 
   useEffect(() => {
@@ -240,13 +241,12 @@ export const ConversationList: React.FC<ConversationListProps> = ({
           <div className="chats-header-actions">
             <button
               type="button"
-              className="chats-search-all-pill"
-              title="Search all contacts and chats"
-              aria-label="Global search contacts and chats"
-              onClick={() => {}}
+              className="chats-action-icon-btn"
+              title="Search chats"
+              aria-label="Search chats"
+              onClick={() => searchInputRef.current?.focus()}
             >
-              <Search size={14} />
-              <span className="search-all-label">Search all</span>
+              <Search size={16} />
             </button>
             <button
               type="button"
@@ -267,16 +267,6 @@ export const ConversationList: React.FC<ConversationListProps> = ({
               <Bell size={16} />
               <span className="notification-badge-red">9+</span>
             </button>
-            <button
-              type="button"
-              className="chats-action-icon-btn"
-              onClick={onRefresh}
-              title="Refresh conversations"
-              aria-label="Refresh conversations"
-              disabled={isLoading}
-            >
-              <RefreshCw size={15} className={isLoading ? 'animate-spin' : ''} />
-            </button>
           </div>
         </div>
 
@@ -284,6 +274,7 @@ export const ConversationList: React.FC<ConversationListProps> = ({
         <div className="search-bar">
           <Search size={15} className="search-icon" />
           <input
+            ref={searchInputRef}
             type="text"
             className="search-input"
             placeholder="Search by name or number (chats & contacts)..."
@@ -530,7 +521,6 @@ export const ConversationList: React.FC<ConversationListProps> = ({
               >
                 <div className="conversation-avatar">
                   {initials}
-                  <span className="avatar-status-dot active" />
                 </div>
 
                 <div className="conversation-meta">

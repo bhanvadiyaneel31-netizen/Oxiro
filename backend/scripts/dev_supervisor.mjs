@@ -5,34 +5,90 @@
  * Runs directly with native Node.js (zero TypeScript compiler overhead for the supervisor).
  *
  * Key Capabilities:
- * 1. Tracks file modification times (mtimeMs) to strictly filter out macOS
+ * 1. Single-instance mutex lock (.supervisor.lock) to prevent duplicate supervisors
+ *    and port collisions.
+ * 2. Tracks file modification times (mtimeMs) to strictly filter out macOS
  *    xattr/com.apple.provenance/access metadata events that cause restart storms.
- * 2. True debouncing (default 2500ms) that batches multiple rapid file edits into
+ * 3. True debouncing (default 2500ms) that batches multiple rapid file edits into
  *    a single controlled restart.
- * 3. Guaranteed sequential process execution: waits for the old process to fully exit
+ * 4. Guaranteed sequential process execution: waits for the old process to fully exit
  *    and release port 5001 before spawning the replacement.
- * 4. Graceful termination forwarding (SIGINT/SIGTERM) to eliminate orphaned processes.
- * 5. Watches only backend source files (src/**), ignoring tests, logs, dist, and frontend.
+ * 5. Safe port management: verifies PID belongs to Oxiro before sending signals;
+ *    never blindly terminates unrelated applications.
+ * 6. Exponential backoff on repeated child crashes with automatic reset after 30s uptime.
+ * 7. Graceful termination forwarding (SIGINT/SIGTERM) to eliminate orphaned processes.
+ * 8. Watches only backend source files (src/**), ignoring tests, logs, dist, and frontend.
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawn } from 'node:child_process';
+import { spawn, execSync } from 'node:child_process';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const WATCH_DIR = path.resolve(__dirname, '../src');
+const LOCK_FILE = path.resolve(__dirname, '../.supervisor.lock');
 const DEBOUNCE_DELAY_MS = parseInt(process.env.DEBOUNCE_MS || '2500', 10);
-const KILL_TIMEOUT_MS = 6000;
+const KILL_TIMEOUT_MS = 8000;
+const MAX_CONSECUTIVE_CRASHES = 5;
 
 const fileMetadata = new Map();
 let childProcess = null;
 let isStopping = false;
 let isRestarting = false;
 let restartTimer = null;
+let crashBackoffTimer = null;
+let uptimeTimer = null;
+let consecutiveCrashes = 0;
 const pendingChangedFiles = new Set();
+
+/**
+ * Acquires a single-instance lock file to prevent duplicate supervisors.
+ */
+function acquireSupervisorLock() {
+  try {
+    if (fs.existsSync(LOCK_FILE)) {
+      const lockContent = fs.readFileSync(LOCK_FILE, 'utf-8').trim();
+      const existingPid = parseInt(lockContent, 10);
+      if (existingPid && !isNaN(existingPid) && existingPid !== process.pid) {
+        try {
+          process.kill(existingPid, 0);
+          console.warn(`[supervisor] ⚠️ Another dev_supervisor instance is already running (PID: ${existingPid}).`);
+          console.warn('[supervisor] To avoid conflicting processes and port collisions, this instance will exit.');
+          console.warn('[supervisor] Run "npm run dev:recover" if you believe this is a stale lock.');
+          process.exit(0);
+        } catch {
+          // PID is dead, safe to clean up stale lock file
+          console.log(`[supervisor] 🧹 Removing stale supervisor lock file (PID: ${existingPid})...`);
+          try {
+            fs.unlinkSync(LOCK_FILE);
+          } catch {}
+        }
+      }
+    }
+    fs.writeFileSync(LOCK_FILE, String(process.pid), 'utf-8');
+  } catch (err) {
+    console.warn(`[supervisor] Warning: Could not manage lock file: ${err.message}`);
+  }
+}
+
+/**
+ * Releases the single-instance lock file.
+ */
+function releaseSupervisorLock() {
+  try {
+    if (fs.existsSync(LOCK_FILE)) {
+      const lockPid = parseInt(fs.readFileSync(LOCK_FILE, 'utf-8').trim(), 10);
+      if (lockPid === process.pid) {
+        fs.unlinkSync(LOCK_FILE);
+      }
+    }
+  } catch {
+    // Ignore cleanup error
+  }
+}
 
 /**
  * Checks whether a relative path or filename should be ignored.
@@ -83,7 +139,52 @@ function scanDirectory(dir) {
 }
 
 /**
- * Safely terminates a child process and its entire process group.
+ * Ensures port 5001 is free by verifying PID ownership before termination.
+ */
+function ensurePortFree(port = 5001) {
+  try {
+    const output = execSync(`lsof -ti :${port}`, { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    if (output) {
+      const pids = output.split('\n').map((p) => Number(p.trim())).filter((p) => p && !isNaN(p) && p !== process.pid);
+      for (const numPid of pids) {
+        try {
+          const psInfo = execSync(`ps -p ${numPid} -o command= 2>/dev/null || true`, { encoding: 'utf-8' }).trim();
+          const isOxiro =
+            psInfo.includes('server.ts') ||
+            psInfo.includes('dev_supervisor') ||
+            psInfo.includes('tsx') ||
+            psInfo.includes('dist/server.js') ||
+            (psInfo.includes('node') && (psInfo.includes('Oxiro') || psInfo.includes('backend')));
+
+          if (isOxiro) {
+            console.log(`[supervisor] 🧹 Gracefully freeing port ${port} from stale Oxiro PID ${numPid}...`);
+            try {
+              process.kill(numPid, 'SIGTERM');
+            } catch {}
+
+            // Allow up to 1 second for socket drain before SIGKILL
+            setTimeout(() => {
+              try {
+                process.kill(numPid, 'SIGKILL');
+              } catch {}
+            }, 1000);
+          } else {
+            console.warn(
+              `[supervisor] ⚠️ WARNING: PID ${numPid} on port ${port} is NOT an Oxiro process ("${psInfo}"). Preserving to prevent killing external software.`
+            );
+          }
+        } catch {
+          // Already dead
+        }
+      }
+    }
+  } catch {
+    // Port is already free
+  }
+}
+
+/**
+ * Safely terminates a child process.
  * Prevents orphaned grandchild Node processes from holding port 5001.
  */
 function killProcessGroup(child, signal = 'SIGTERM') {
@@ -93,15 +194,19 @@ function killProcessGroup(child, signal = 'SIGTERM') {
     if (process.platform === 'win32') {
       spawn('taskkill', ['/pid', String(pid), '/T', '/F']);
     } else {
-      // Negative PID delivers the signal to all processes in the process group
-      process.kill(-pid, signal);
+      try {
+        child.kill(signal);
+      } catch {
+        // Child already exited
+      }
+      try {
+        process.kill(pid, signal);
+      } catch {
+        // Child already dead
+      }
     }
   } catch (err) {
-    try {
-      child.kill(signal);
-    } catch {
-      // Process already terminated
-    }
+    // Process already terminated
   }
 }
 
@@ -112,32 +217,70 @@ function startServer() {
   return new Promise((resolve) => {
     if (isStopping) return resolve();
 
-    const timestamp = new Date().toLocaleTimeString();
-    console.log(`\n[supervisor ${timestamp}] 🚀 Starting backend server (tsx src/server.ts)...`);
+    ensurePortFree(5001);
 
-    const tsxBin = path.resolve(__dirname, '../node_modules/.bin/tsx');
-    childProcess = spawn(tsxBin, ['src/server.ts'], {
+    const timestamp = new Date().toLocaleTimeString();
+    console.log(`\n[supervisor ${timestamp}] 🚀 Starting backend server (node --import tsx src/server.ts)...`);
+
+    childProcess = spawn(process.execPath, ['--import', 'tsx', 'src/server.ts'], {
       cwd: path.resolve(__dirname, '..'),
       stdio: ['ignore', 'inherit', 'inherit'],
       env: { ...process.env },
-      detached: process.platform !== 'win32',
+      detached: false,
     });
 
     const currentChild = childProcess;
 
     currentChild.on('spawn', () => {
-      console.log(`[supervisor] ✅ Child process spawned with PID ${currentChild.pid} (PGID: ${currentChild.pid})`);
+      console.log(`[supervisor] ✅ Child process spawned with PID ${currentChild.pid}`);
+
+      // Track healthy uptime: reset crash counter after 30 seconds of stability
+      if (uptimeTimer) clearTimeout(uptimeTimer);
+      uptimeTimer = setTimeout(() => {
+        if (consecutiveCrashes > 0) {
+          console.log(`[supervisor] ✅ Backend has been running stably for 30s. Resetting crash counter.`);
+          consecutiveCrashes = 0;
+        }
+      }, 30000);
+      uptimeTimer.unref();
+
       resolve();
     });
 
     currentChild.on('exit', (code, signal) => {
       const exitMsg = signal ? `signal ${signal}` : `code ${code}`;
       console.log(`[supervisor] 🛑 Process PID ${currentChild.pid} exited with ${exitMsg}`);
+
+      if (uptimeTimer) {
+        clearTimeout(uptimeTimer);
+        uptimeTimer = null;
+      }
+
       if (childProcess === currentChild) {
         childProcess = null;
       }
+
       if (!isRestarting && !isStopping && code !== 0 && code !== null) {
-        console.warn(`[supervisor] ⚠️ Backend exited unexpectedly (${exitMsg}). Supervisor idle. Save any file to restart.`);
+        consecutiveCrashes++;
+        if (consecutiveCrashes >= MAX_CONSECUTIVE_CRASHES) {
+          console.error(
+            `\n[supervisor] 🛑 Backend crashed ${consecutiveCrashes} consecutive times (${exitMsg}).`
+          );
+          console.error('[supervisor] Pausing automatic restarts. Please fix the error and save any file in src/ to restart.');
+        } else {
+          const backoffMs = Math.min(1000 * Math.pow(2, consecutiveCrashes - 1), 15000);
+          console.warn(
+            `[supervisor] ⚠️ Backend exited unexpectedly (${exitMsg}). Consecutive crashes: ${consecutiveCrashes}.`
+          );
+          console.warn(`[supervisor] ⏱️ Backoff delay: auto-restarting in ${backoffMs / 1000}s...`);
+
+          crashBackoffTimer = setTimeout(() => {
+            crashBackoffTimer = null;
+            if (!isStopping && !isRestarting) {
+              startServer();
+            }
+          }, backoffMs);
+        }
       }
     });
 
@@ -179,9 +322,9 @@ function stopServer() {
       cleanupAndResolve();
     });
 
-    // Send graceful SIGTERM to the entire process group
+    // Send graceful SIGTERM to backend server
     try {
-      console.log(`[supervisor] 🛑 Sending SIGTERM to backend process group (PID: ${pid})...`);
+      console.log(`[supervisor] 🛑 Sending SIGTERM to backend server (PID: ${pid})...`);
       killProcessGroup(targetChild, 'SIGTERM');
     } catch {
       cleanupAndResolve();
@@ -191,13 +334,14 @@ function stopServer() {
     // Force kill safety timeout
     const forceTimer = setTimeout(() => {
       if (!resolved) {
-        console.warn(`[supervisor] ⚠️ PID ${pid} did not exit within ${KILL_TIMEOUT_MS}ms. Sending SIGKILL to process group.`);
+        console.warn(`[supervisor] ⚠️ PID ${pid} did not exit within ${KILL_TIMEOUT_MS}ms. Sending SIGKILL.`);
         try {
           killProcessGroup(targetChild, 'SIGKILL');
         } catch {
           // Process already dead
         }
-        setTimeout(cleanupAndResolve, 500);
+        ensurePortFree(5001);
+        setTimeout(cleanupAndResolve, 300);
       }
     }, KILL_TIMEOUT_MS);
 
@@ -212,6 +356,12 @@ async function performRestart() {
   if (isRestarting || isStopping) return;
   isRestarting = true;
 
+  if (crashBackoffTimer) {
+    clearTimeout(crashBackoffTimer);
+    crashBackoffTimer = null;
+  }
+  consecutiveCrashes = 0;
+
   const changedList = Array.from(pendingChangedFiles);
   pendingChangedFiles.clear();
 
@@ -223,6 +373,7 @@ async function performRestart() {
   }
 
   await stopServer();
+  ensurePortFree(5001);
 
   // Brief stabilization pause to ensure kernel socket teardown
   await new Promise((r) => setTimeout(r, 200));
@@ -321,7 +472,9 @@ function setupWatcher() {
  * Main supervisor initialization.
  */
 async function main() {
-  console.log(`[supervisor] Initializing Oxiro development supervisor...`);
+  acquireSupervisorLock();
+
+  console.log(`[supervisor] Initializing Oxiro development supervisor (PID: ${process.pid})...`);
   console.log(`[supervisor] Watching directory: ${WATCH_DIR}`);
   console.log(`[supervisor] Debounce interval: ${DEBOUNCE_DELAY_MS}ms`);
 
@@ -337,6 +490,12 @@ async function main() {
     if (restartTimer) {
       clearTimeout(restartTimer);
     }
+    if (crashBackoffTimer) {
+      clearTimeout(crashBackoffTimer);
+    }
+    if (uptimeTimer) {
+      clearTimeout(uptimeTimer);
+    }
     if (watcher) {
       try {
         watcher.close();
@@ -345,17 +504,20 @@ async function main() {
       }
     }
     await stopServer();
+    releaseSupervisorLock();
     console.log('[supervisor] 👋 Development supervisor finished. Exiting.');
     process.exit(0);
   };
 
   process.on('SIGINT', () => handleTermination('SIGINT'));
   process.on('SIGTERM', () => handleTermination('SIGTERM'));
+  process.on('exit', () => releaseSupervisorLock());
 
   await startServer();
 }
 
 main().catch((err) => {
   console.error('[supervisor] Fatal error in main:', err);
+  releaseSupervisorLock();
   process.exit(1);
 });

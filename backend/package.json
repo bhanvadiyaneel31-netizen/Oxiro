@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "node scripts/dev_supervisor.mjs",
     "dev:watch": "node scripts/dev_supervisor.mjs",
-    "dev:stable": "tsx src/server.ts",
+    "dev:stable": "node --import tsx src/server.ts",
+    "dev:recover": "node scripts/recover_backend.mjs",
     "dev:nodemon": "nodemon --config nodemon.json",
     "dev:tsx-watch": "tsx watch --clear-screen=false --exclude 'dist/**' --exclude 'node_modules/**' --exclude 'node_modules.nosync/**' --exclude 'logs/**' --exclude 'coverage/**' --exclude 'test/**' --exclude 'scripts/**' --exclude 'tmp/**' --exclude '*.log' src/server.ts",
     "build": "tsc",
@@ -38,7 +39,8 @@
     "helmet": "^8.0.0",
     "ioredis": "^6.0.0",
     "mongoose": "^9.10.4",
-    "multer": "^2.4.0"
+    "multer": "^2.4.0",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",

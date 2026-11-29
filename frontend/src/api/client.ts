@@ -486,13 +486,20 @@ export const api = {
     async listContacts(params: {
       search?: string;
       stage?: string;
+      status?: string;
       optedOut?: boolean;
       marketingConsent?: boolean;
       tag?: string;
       tags?: string[];
+      tagStatus?: string;
       assignedAgentId?: string;
+      followUp?: string;
+      startDate?: string;
+      endDate?: string;
+      dateField?: string;
+      tzOffset?: number;
       page?: number;
-      limit?: number;
+      limit?: number | string;
     } = {}): Promise<{
       success: boolean;
       contacts: Contact[];
@@ -504,13 +511,20 @@ export const api = {
       const query = new URLSearchParams();
       if (params.search) query.set('search', params.search);
       if (params.stage) query.set('stage', params.stage);
+      if (params.status) query.set('status', params.status);
       if (params.optedOut !== undefined) query.set('optedOut', String(params.optedOut));
       if (params.marketingConsent !== undefined) query.set('marketingConsent', String(params.marketingConsent));
       if (params.tag) query.set('tag', params.tag);
       if (params.tags && params.tags.length > 0) query.set('tags', params.tags.join(','));
+      if (params.tagStatus) query.set('tagStatus', params.tagStatus);
       if (params.assignedAgentId) query.set('assignedAgentId', params.assignedAgentId);
+      if (params.followUp) query.set('followUp', params.followUp);
+      if (params.startDate) query.set('startDate', params.startDate);
+      if (params.endDate) query.set('endDate', params.endDate);
+      if (params.dateField) query.set('dateField', params.dateField);
+      if (params.tzOffset !== undefined) query.set('tzOffset', String(params.tzOffset));
       if (params.page) query.set('page', String(params.page));
-      if (params.limit) query.set('limit', String(params.limit));
+      if (params.limit !== undefined) query.set('limit', String(params.limit));
       const qs = query.toString();
       return request(`/api/contacts${qs ? `?${qs}` : ''}`);
     },
@@ -530,13 +544,16 @@ export const api = {
     },
 
     async bulkOperation(payload: {
-      action: 'addTags' | 'removeTags' | 'updateStage' | 'assignAgent' | 'delete';
-      contactIds: string[];
+      action: 'addTags' | 'removeTags' | 'updateStage' | 'assignAgent' | 'delete' | 'editField';
+      contactIds?: string[];
+      selectAllMatching?: boolean;
+      filter?: any;
       payload?: any;
     }): Promise<{
       success: boolean;
       action: string;
       modifiedCount: number;
+      error?: string;
     }> {
       return request('/api/contacts/bulk', {
         method: 'POST',
@@ -553,12 +570,15 @@ export const api = {
       phone: string;
       email?: string;
       stage?: string;
+      status?: string;
+      expectedBusiness?: number;
+      customFields?: Record<string, string>;
       tags?: string[];
       marketingConsent?: boolean;
       utilityConsent?: boolean;
       consentSource?: string;
       consentProof?: string;
-    }): Promise<{ success: boolean; contact: Contact }> {
+    }): Promise<{ success: boolean; contact: Contact; error?: string }> {
       return request('/api/contacts', {
         method: 'POST',
         body: JSON.stringify(payload),
@@ -569,15 +589,20 @@ export const api = {
       contactId: string,
       payload: {
         name?: string;
+        phone?: string;
         email?: string;
         stage?: string;
+        status?: string;
+        expectedBusiness?: number;
+        customFields?: Record<string, any>;
         tags?: string[];
+        assignedAgentId?: string | null;
         optedOut?: boolean;
         marketingConsent?: boolean;
         optOutReason?: string;
         reOptInProof?: string;
       }
-    ): Promise<{ success: boolean; contact: Contact }> {
+    ): Promise<{ success: boolean; contact: Contact; error?: string }> {
       return request(`/api/contacts/${contactId}`, {
         method: 'PUT',
         body: JSON.stringify(payload),
@@ -653,6 +678,113 @@ export const api = {
       return request(`/api/contacts/${contactId}/follow-ups`, {
         method: 'POST',
         body: JSON.stringify(data),
+      });
+    },
+
+    async importContacts(file: File): Promise<{
+      success: boolean;
+      message: string;
+      summary: {
+        totalRows: number;
+        importedCount: number;
+        duplicateCount: number;
+        invalidCount: number;
+        skippedCount: number;
+        errors: Array<{ row: number; phone?: string; name?: string; error: string }>;
+      };
+      error?: string;
+    }> {
+      const formData = new FormData();
+      formData.append('file', file);
+      return request('/api/contacts/import', {
+        method: 'POST',
+        body: formData,
+      });
+    },
+
+    async downloadTemplate(format: 'xlsx' | 'csv' = 'xlsx'): Promise<Blob> {
+      return requestBlob(`/api/contacts/import/template?format=${format}`);
+    },
+
+    async exportContactsCsv(params: {
+      search?: string;
+      stage?: string;
+      status?: string;
+      optedOut?: string;
+      marketingConsent?: string;
+      tag?: string;
+      tags?: string;
+      followUp?: string;
+      selectedIds?: string[];
+      all?: boolean;
+    } = {}): Promise<Blob> {
+      const query = new URLSearchParams();
+      if (params.search) query.set('search', params.search);
+      if (params.stage) query.set('stage', params.stage);
+      if (params.status) query.set('status', params.status);
+      if (params.optedOut) query.set('optedOut', params.optedOut);
+      if (params.marketingConsent) query.set('marketingConsent', params.marketingConsent);
+      if (params.tag) query.set('tag', params.tag);
+      if (params.tags) query.set('tags', params.tags);
+      if (params.followUp) query.set('followUp', params.followUp);
+      if (params.selectedIds && params.selectedIds.length > 0 && !params.all) {
+        query.set('selectedIds', params.selectedIds.join(','));
+      }
+      const qs = query.toString();
+      return requestBlob(`/api/contacts/export${qs ? `?${qs}` : ''}`);
+    },
+
+    async importGoogleContactsCsv(file: File): Promise<{
+      success: boolean;
+      message: string;
+      summary: {
+        totalRows: number;
+        importedCount: number;
+        duplicateCount: number;
+        invalidCount: number;
+        skippedCount: number;
+        errors: Array<{ row: number; phone?: string; name?: string; error: string }>;
+      };
+      error?: string;
+    }> {
+      const formData = new FormData();
+      formData.append('file', file);
+      return request('/api/contacts/sync/google-csv', {
+        method: 'POST',
+        body: formData,
+      });
+    },
+
+    async getGoogleSyncStatus(): Promise<{
+      success: boolean;
+      connected: boolean;
+      googleEmail?: string;
+      lastSyncedAt?: string;
+      syncedContactsCount: number;
+      status: string;
+      lastError?: string;
+      isGoogleConfigured: boolean;
+      error?: string;
+    }> {
+      return request('/api/contacts/sync/google/status');
+    },
+
+    async getGoogleAuthUrl(): Promise<{
+      success: boolean;
+      configured: boolean;
+      authUrl?: string;
+      message?: string;
+      error?: string;
+    }> {
+      return request('/api/contacts/sync/google/auth-url');
+    },
+
+    async disconnectGoogleSync(): Promise<{
+      success: boolean;
+      error?: string;
+    }> {
+      return request('/api/contacts/sync/google/disconnect', {
+        method: 'POST',
       });
     },
   },
