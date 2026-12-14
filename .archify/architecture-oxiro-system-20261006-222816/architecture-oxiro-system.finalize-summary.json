@@ -6,12 +6,12 @@
   "type": "architecture",
   "quality": "showcase",
   "specification": {
-    "path": "/Users/neelbhanvadiya/Documents/projects/Oxiro/.archify/architecture-oxiro-system-20261006-222816/candidate.json",
+    "path": "./.archify/architecture-oxiro-system-20261006-222816/candidate.json",
     "sha256": "5911f56f63f92e67d5610679cc098ccebf402c2d4a958b1e80438d1b3856cb33",
     "bytes": 9281
   },
   "artifact": {
-    "path": "/Users/neelbhanvadiya/Documents/projects/Oxiro/.archify/architecture-oxiro-system-20261006-222816/architecture-oxiro-system.html",
+    "path": "./.archify/architecture-oxiro-system-20261006-222816/architecture-oxiro-system.html",
     "sha256": "40c5934e8f531d5127e17458c8ccfde2c026d8abdd4d17acc3236db90d8987be",
     "bytes": 775950
   },
@@ -28,9 +28,9 @@
     "truncated": false
   },
   "evidence": {
-    "receipt": "/Users/neelbhanvadiya/Documents/projects/Oxiro/.archify/architecture-oxiro-system-20261006-222816/architecture-oxiro-system.finalize.json",
-    "summaryReceipt": "/Users/neelbhanvadiya/Documents/projects/Oxiro/.archify/architecture-oxiro-system-20261006-222816/architecture-oxiro-system.finalize-summary.json",
-    "browserCheckReceipt": "/Users/neelbhanvadiya/Documents/projects/Oxiro/.archify/architecture-oxiro-system-20261006-222816/architecture-oxiro-system.browser-check.json"
+    "receipt": "./.archify/architecture-oxiro-system-20261006-222816/architecture-oxiro-system.finalize.json",
+    "summaryReceipt": "./.archify/architecture-oxiro-system-20261006-222816/architecture-oxiro-system.finalize-summary.json",
+    "browserCheckReceipt": "./.archify/architecture-oxiro-system-20261006-222816/architecture-oxiro-system.browser-check.json"
   },
   "update": {
     "status": "update_available",
