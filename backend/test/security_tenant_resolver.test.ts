@@ -72,8 +72,6 @@ test('Tenant Resolver Security and Provisioning Restrictions', async (t) => {
 
     // WhatsAppNumber not found
     (WhatsAppNumber as any).find = async () => [];
-    (WhatsAppNumber as any).find = async () => [];
-    (WhatsAppNumber as any).find = async () => [];
     (WhatsAppNumber as any).findOne = async () => null;
 
     let tenantCreated = false;
