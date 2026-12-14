@@ -22,50 +22,50 @@ Phase 3J.12 successfully resolves all 6 confirmed reliability and concurrency is
 ## 2. Issues Investigated & Verified Remediations
 
 ### Finding 1: Outbound Worker Status Regression & Double-Counting
-- **Problem**: In [outbound.worker.ts](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/src/workers/outbound.worker.ts), when a message was dispatched via WhatsApp and an early status webhook (`DELIVERED` or `READ`) had already arrived and updated the `CampaignRecipient` record, the slower outbound worker completion callback would blindly overwrite the recipient's status back to `SENT`. In addition, campaign counters could double-increment `sent` or miscalculate `queued`. Furthermore, delayed workers could revive terminal states (`CANCELLED`, `EXCLUDED`, `FAILED`).
+- **Problem**: In [outbound.worker.ts](backend/src/workers/outbound.worker.ts), when a message was dispatched via WhatsApp and an early status webhook (`DELIVERED` or `READ`) had already arrived and updated the `CampaignRecipient` record, the slower outbound worker completion callback would blindly overwrite the recipient's status back to `SENT`. In addition, campaign counters could double-increment `sent` or miscalculate `queued`. Furthermore, delayed workers could revive terminal states (`CANCELLED`, `EXCLUDED`, `FAILED`).
 - **Remediation**:
-  1. Updated `CampaignRecipient` schema in [CampaignRecipient.ts](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/src/models/CampaignRecipient.ts) to include `countersIncremented.sent: boolean` (default `false`).
-  2. In [outbound.worker.ts](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/src/workers/outbound.worker.ts), wrapped recipient and campaign updates in a MongoDB ClientSession (when replica set transactions are supported).
+  1. Updated `CampaignRecipient` schema in [CampaignRecipient.ts](backend/src/models/CampaignRecipient.ts) to include `countersIncremented.sent: boolean` (default `false`).
+  2. In [outbound.worker.ts](backend/src/workers/outbound.worker.ts), wrapped recipient and campaign updates in a MongoDB ClientSession (when replica set transactions are supported).
   3. Replaced unconditional `updateOne` with an atomic `findOneAndUpdate` strictly filtered on `status: { $in: ['QUEUED', 'PENDING', 'ELIGIBLE'] }`.
   4. Only when this atomic state transition succeeds is `counters.sent` incremented and `counters.queued` decremented on `Campaign`, fenced by `countersIncremented.sent: true`.
   5. If the recipient was already updated to `SENT`, `DELIVERED`, or `READ` by an early webhook, the worker idempotently persists `providerMessageId` using a secondary conditional update *without* modifying `status`, `sentAt`, or double-incrementing counters.
   6. Terminal recipient states (`FAILED`, `CANCELLED`, `EXCLUDED`) are never revived by delayed workers.
-  7. In [whatsappStatusProcessor.ts](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/src/services/webhook/whatsappStatusProcessor.ts), ensured in-memory recipient state (`status`, `providerMessageId`, `countersIncremented`) is immediately refreshed upon early correlation so downstream status updates (e.g., direct `READ`) transition correctly.
+  7. In [whatsappStatusProcessor.ts](backend/src/services/webhook/whatsappStatusProcessor.ts), ensured in-memory recipient state (`status`, `providerMessageId`, `countersIncremented`) is immediately refreshed upon early correlation so downstream status updates (e.g., direct `READ`) transition correctly.
 
 ### Finding 2: Periodic Scheduled Campaign Aggregate Reconciliation
 - **Problem**: Authoritative campaign reconciliation existed in `CampaignReconciliationService` but was only invoked manually, leaving drifting or interrupted campaign aggregates unrepaired over time.
 - **Remediation**:
-  1. Implemented `startPeriodicSweeper(intervalMs, batchSize)` and `stopPeriodicSweeper()` in [campaignReconciliation.service.ts](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/src/services/campaign/campaignReconciliation.service.ts).
+  1. Implemented `startPeriodicSweeper(intervalMs, batchSize)` and `stopPeriodicSweeper()` in [campaignReconciliation.service.ts](backend/src/services/campaign/campaignReconciliation.service.ts).
   2. Protected distributed execution across modular monolith instances using a Redis distributed lock (`oxiro:lock:campaign_reconciliation`) with automatic 55-second TTL.
-  3. Integrated sweeper into the application lifecycle in [server.ts](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/src/server.ts): starts automatically during `startServer()` (default 60s interval, batch size 10) and gracefully stops during `handleShutdown()`.
+  3. Integrated sweeper into the application lifecycle in [server.ts](backend/src/server.ts): starts automatically during `startServer()` (default 60s interval, batch size 10) and gracefully stops during `handleShutdown()`.
 
 ### Finding 3: Concurrency Conflicts & Operator Endpoint in Campaign Reconciliation
 - **Problem**: Running campaign reconciliation concurrently with active outbound dispatching or inbound status webhooks could overwrite fresh recipient state with stale aggregated counters. Additionally, operators lacked an authorized, tenant-isolated API endpoint to trigger reconciliation on-demand.
 - **Remediation**:
   1. Implemented optimistic concurrency control in `reconcileCampaign`: captures `initialUpdatedAt` before the aggregation scan and updates `Campaign` with filter `{ _id: campaignId, tenantId, updatedAt: initialUpdatedAt }`.
   2. Added bounded exponential backoff retries (3 attempts, 50ms base backoff with jitter) to automatically recover from concurrency conflicts.
-  3. Implemented operator endpoint `POST /api/campaigns/:id/reconcile` in [campaign.controller.ts](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/src/controllers/campaign.controller.ts) and [campaign.routes.ts](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/src/routes/campaign.routes.ts).
+  3. Implemented operator endpoint `POST /api/campaigns/:id/reconcile` in [campaign.controller.ts](backend/src/controllers/campaign.controller.ts) and [campaign.routes.ts](backend/src/routes/campaign.routes.ts).
   4. Secured the endpoint with `authenticateToken`, `requireRole('ADMIN')`, and strict `tenantId` extraction from `req.user`.
 
 ### Finding 4: Safe In-Flight Lease Renewal & Worker Fencing
 - **Problem**: Webhook processors processing large batches or heavy transactional workloads lacked an in-flight heartbeat, risking lease expiry and duplicate concurrent processing by another worker. Furthermore, lease renewal could cause MongoDB transaction write conflicts if executed concurrently on the same documents within an active session.
 - **Remediation**:
-  1. Added `createHeartbeat(eventId, claimId, options)` in [webhookClaimManager.ts](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/src/services/webhook/webhookClaimManager.ts) returning an `InFlightHeartbeat` controller (`start()`, `stop()`, `isActive()`, `pauseLedger()`, `resumeLedger()`).
+  1. Added `createHeartbeat(eventId, claimId, options)` in [webhookClaimManager.ts](backend/src/services/webhook/webhookClaimManager.ts) returning an `InFlightHeartbeat` controller (`start()`, `stop()`, `isActive()`, `pauseLedger()`, `resumeLedger()`).
   2. Implemented recurring background renewal extending `WebhookClaim.leaseExpiresAt` and `InboundProcessingLedger.leaseExpiresAt` every 10 seconds (for a 30-second lease window).
   3. Implemented transaction conflict avoidance: `pauseLedger()` halts ledger lease renewals during the active replica set transaction session, preventing write conflicts on identical ledger documents.
-  4. Implemented stale-worker fencing: before committing the transaction in [whatsappWebhookProcessor.ts](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/src/services/webhook/whatsappWebhookProcessor.ts), the worker checks `heartbeat.isActive()`. If the lease was lost or expired, the transaction aborts immediately and processing throws an error, fencing the stale worker.
+  4. Implemented stale-worker fencing: before committing the transaction in [whatsappWebhookProcessor.ts](backend/src/services/webhook/whatsappWebhookProcessor.ts), the worker checks `heartbeat.isActive()`. If the lease was lost or expired, the transaction aborts immediately and processing throws an error, fencing the stale worker.
 
 ### Finding 5: WebhookEvent Attempts Index, CLI Migration & Metrics Caching
 - **Problem**: Aggregating `attempts` metrics scanned a potentially large collection without an index on `attempts`. Additionally, `getWebhookMetrics()` executed repeated heavy MongoDB counts on every health check or status scrape.
 - **Remediation**:
-  1. Added `{ attempts: 1 }` index to `WebhookEventSchema` in [WebhookEvent.ts](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/src/models/WebhookEvent.ts).
-  2. Created safe, idempotent migration CLI script [migrate_webhook_event_indexes.ts](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/scripts/migrate_webhook_event_indexes.ts) with dry-run preflight mode and `--apply` flag. Added `npm run migrate:webhook-events` script in [package.json](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/package.json).
-  3. Added a 5-second TTL cache to `getWebhookMetrics({ forceRefresh?: boolean })` in [webhookReconciliation.service.ts](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/src/services/webhook/webhookReconciliation.service.ts), preventing database denial of service from frequent polling.
+  1. Added `{ attempts: 1 }` index to `WebhookEventSchema` in [WebhookEvent.ts](backend/src/models/WebhookEvent.ts).
+  2. Created safe, idempotent migration CLI script [migrate_webhook_event_indexes.ts](backend/scripts/migrate_webhook_event_indexes.ts) with dry-run preflight mode and `--apply` flag. Added `npm run migrate:webhook-events` script in [package.json](backend/package.json).
+  3. Added a 5-second TTL cache to `getWebhookMetrics({ forceRefresh?: boolean })` in [webhookReconciliation.service.ts](backend/src/services/webhook/webhookReconciliation.service.ts), preventing database denial of service from frequent polling.
 
 ### Finding 6: Operational Health Signals (Liveness & Readiness Separation)
 - **Problem**: Health checks returned 200 OK even when MongoDB was disconnected, preventing Kubernetes / orchestrators from properly detecting unready instances.
 - **Remediation**:
-  1. In [server.ts](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/src/server.ts), added dedicated `/health/live` endpoint returning 200 OK as long as the Node.js event loop and HTTP server are responsive.
+  1. In [server.ts](backend/src/server.ts), added dedicated `/health/live` endpoint returning 200 OK as long as the Node.js event loop and HTTP server are responsive.
   2. Added dedicated `/health/ready` endpoint verifying `mongoose.connection.readyState === 1`. Returns 200 OK when connected, and 503 Service Unavailable with status `{ status: 'unready', database: 'disconnected' }` when disconnected.
   3. Updated existing `/health` endpoint to return 503 when the database is disconnected, while including the cached operational webhook metrics when healthy.
 
@@ -75,21 +75,21 @@ Phase 3J.12 successfully resolves all 6 confirmed reliability and concurrency is
 
 | File Path | Description of Changes | Key Lines |
 | :--- | :--- | :--- |
-| [CampaignRecipient.ts](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/src/models/CampaignRecipient.ts) | Added `sent?: boolean` to `ICampaignRecipientCountersIncremented` interface and default schema. | Lines 54-58, 86-90 |
-| [outbound.worker.ts](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/src/workers/outbound.worker.ts) | Transactional recipient update restricted to `['QUEUED', 'PENDING', 'ELIGIBLE']`; idempotent handling for already `SENT`/`DELIVERED`/`READ`; terminal state preservation; fail-safe campaign counter increment. | Lines 220-305, 335-385 |
-| [whatsappStatusProcessor.ts](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/src/services/webhook/whatsappStatusProcessor.ts) | Updated in-memory `recipient` status, provider message ID, and counter flags upon early correlation to prevent stale evaluations in subsequent status handlers. | Lines 460-475 |
-| [campaignReconciliation.service.ts](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/src/services/campaign/campaignReconciliation.service.ts) | Concurrency-safe `reconcileCampaign` with optimistic concurrency check (`updatedAt: initialUpdatedAt`) and bounded backoff retries; periodic distributed sweeper with Redis lock. | Lines 68-185, 220-285 |
-| [campaign.controller.ts](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/src/controllers/campaign.controller.ts) | Added `reconcileCampaign` operator controller handler with tenant isolation and error handling. | Lines 435-460 |
-| [campaign.routes.ts](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/src/routes/campaign.routes.ts) | Registered `POST /api/campaigns/:id/reconcile` route guarded by `requireRole('ADMIN')`. | Lines 30-33 |
-| [webhookClaimManager.ts](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/src/services/webhook/webhookClaimManager.ts) | Implemented `createHeartbeat()` producing `InFlightHeartbeat` with `pauseLedger`, `resumeLedger`, atomic renewal, and active lease check. | Lines 125-230 |
-| [inboundLedger.service.ts](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/src/services/webhook/inboundLedger.service.ts) | Added `leaseExpiresAt: new Date(Date.now() + 30000)` to contact, conversation, and message claim ledger records. | Lines 88, 142, 198 |
-| [whatsappWebhookProcessor.ts](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/src/services/webhook/whatsappWebhookProcessor.ts) | Heartbeat lifecycle integration: start heartbeat, pause ledger renewals during transaction, fence check before commit, stop in finally. | Lines 90-120, 220-245 |
-| [WebhookEvent.ts](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/src/models/WebhookEvent.ts) | Added schema index `{ attempts: 1 }`. | Line 106 |
-| [migrate_webhook_event_indexes.ts](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/scripts/migrate_webhook_event_indexes.ts) *(new)* | Standalone idempotent CLI migration utility for `WebhookEvent` indexes with `--dry-run` and `--apply`. | Lines 1-85 |
-| [package.json](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/package.json) | Registered `"migrate:webhook-events": "ts-node scripts/migrate_webhook_event_indexes.ts"` npm script. | Line 28 |
-| [webhookReconciliation.service.ts](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/src/services/webhook/webhookReconciliation.service.ts) | Added 5-second TTL cache to `getWebhookMetrics({ forceRefresh?: boolean })`. | Lines 45-95 |
-| [server.ts](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/src/server.ts) | Added `/health/live`, `/health/ready` (503 on disconnected DB), updated `/health`; wired periodic campaign reconciliation sweeper into server startup and graceful shutdown. | Lines 98-135, 175-180, 215-225 |
-| [security_webhook_concurrency_phase3j12.test.ts](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/backend/test/security_webhook_concurrency_phase3j12.test.ts) *(new)* | Comprehensive 10-test suite verifying all 6 remediations under replica-set concurrency conditions. | Lines 1-677 |
+| [CampaignRecipient.ts](backend/src/models/CampaignRecipient.ts) | Added `sent?: boolean` to `ICampaignRecipientCountersIncremented` interface and default schema. | Lines 54-58, 86-90 |
+| [outbound.worker.ts](backend/src/workers/outbound.worker.ts) | Transactional recipient update restricted to `['QUEUED', 'PENDING', 'ELIGIBLE']`; idempotent handling for already `SENT`/`DELIVERED`/`READ`; terminal state preservation; fail-safe campaign counter increment. | Lines 220-305, 335-385 |
+| [whatsappStatusProcessor.ts](backend/src/services/webhook/whatsappStatusProcessor.ts) | Updated in-memory `recipient` status, provider message ID, and counter flags upon early correlation to prevent stale evaluations in subsequent status handlers. | Lines 460-475 |
+| [campaignReconciliation.service.ts](backend/src/services/campaign/campaignReconciliation.service.ts) | Concurrency-safe `reconcileCampaign` with optimistic concurrency check (`updatedAt: initialUpdatedAt`) and bounded backoff retries; periodic distributed sweeper with Redis lock. | Lines 68-185, 220-285 |
+| [campaign.controller.ts](backend/src/controllers/campaign.controller.ts) | Added `reconcileCampaign` operator controller handler with tenant isolation and error handling. | Lines 435-460 |
+| [campaign.routes.ts](backend/src/routes/campaign.routes.ts) | Registered `POST /api/campaigns/:id/reconcile` route guarded by `requireRole('ADMIN')`. | Lines 30-33 |
+| [webhookClaimManager.ts](backend/src/services/webhook/webhookClaimManager.ts) | Implemented `createHeartbeat()` producing `InFlightHeartbeat` with `pauseLedger`, `resumeLedger`, atomic renewal, and active lease check. | Lines 125-230 |
+| [inboundLedger.service.ts](backend/src/services/webhook/inboundLedger.service.ts) | Added `leaseExpiresAt: new Date(Date.now() + 30000)` to contact, conversation, and message claim ledger records. | Lines 88, 142, 198 |
+| [whatsappWebhookProcessor.ts](backend/src/services/webhook/whatsappWebhookProcessor.ts) | Heartbeat lifecycle integration: start heartbeat, pause ledger renewals during transaction, fence check before commit, stop in finally. | Lines 90-120, 220-245 |
+| [WebhookEvent.ts](backend/src/models/WebhookEvent.ts) | Added schema index `{ attempts: 1 }`. | Line 106 |
+| [migrate_webhook_event_indexes.ts](backend/scripts/migrate_webhook_event_indexes.ts) *(new)* | Standalone idempotent CLI migration utility for `WebhookEvent` indexes with `--dry-run` and `--apply`. | Lines 1-85 |
+| [package.json](backend/package.json) | Registered `"migrate:webhook-events": "ts-node scripts/migrate_webhook_event_indexes.ts"` npm script. | Line 28 |
+| [webhookReconciliation.service.ts](backend/src/services/webhook/webhookReconciliation.service.ts) | Added 5-second TTL cache to `getWebhookMetrics({ forceRefresh?: boolean })`. | Lines 45-95 |
+| [server.ts](backend/src/server.ts) | Added `/health/live`, `/health/ready` (503 on disconnected DB), updated `/health`; wired periodic campaign reconciliation sweeper into server startup and graceful shutdown. | Lines 98-135, 175-180, 215-225 |
+| [security_webhook_concurrency_phase3j12.test.ts](backend/test/security_webhook_concurrency_phase3j12.test.ts) *(new)* | Comprehensive 10-test suite verifying all 6 remediations under replica-set concurrency conditions. | Lines 1-677 |
 
 ---
 
