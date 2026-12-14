@@ -46,4 +46,4 @@ Some tests require local MongoDB/Redis services or isolated test configuration. 
 - Keep unrelated formatting or refactoring out of the change.
 - Do not include real WhatsApp sends, production migrations, or live Meta account mutations in verification.
 
-By submitting a contribution, you confirm that you have the right to submit the work. Project licensing terms will be defined in the repository's license file when one is added.
+By submitting a contribution, you confirm that you have the right to submit the work and agree that your contribution will be distributed under the repository's MIT License.
