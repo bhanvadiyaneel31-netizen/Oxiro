@@ -88,6 +88,26 @@ test('Tenant Resolver Security and Provisioning Restrictions', async (t) => {
     assert.strictEqual(tenantCreated, false, 'Must NOT auto-create tenant in production');
   });
 
+  await t.test('CRITICAL SECURITY: rejects unknown phone_number_id in production even when dev provisioning flag is set', async () => {
+    process.env.NODE_ENV = 'production';
+    process.env.ENABLE_DEV_TENANT_PROVISIONING = 'true';
+
+    (WhatsAppNumber as any).find = async () => [];
+
+    let tenantCreated = false;
+    (Tenant as any).create = async () => {
+      tenantCreated = true;
+      throw new Error('SECURITY VIOLATION: Tenant.create called in production with dev flag enabled');
+    };
+
+    const result = await service.resolveByPhoneNumberId({
+      phoneNumberId: 'unknown_number_with_unsafe_dev_flag',
+    });
+
+    assert.strictEqual(result, null);
+    assert.strictEqual(tenantCreated, false);
+  });
+
   await t.test('CRITICAL SECURITY: rejects unknown phone_number_id when NODE_ENV is unset / default', async () => {
     delete process.env.NODE_ENV;
     delete process.env.ENABLE_DEV_TENANT_PROVISIONING;
