@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: oxiro-security-lockfile-refresh
+  cancel-in-progress: true
+
 jobs:
   refresh-lockfiles:
     if: github.actor != 'github-actions[bot]'
