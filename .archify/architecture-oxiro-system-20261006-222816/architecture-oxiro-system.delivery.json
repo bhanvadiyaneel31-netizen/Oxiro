@@ -4,8 +4,8 @@
   "status": "current",
   "command": "deliver",
   "type": "architecture",
-  "input": "/Users/neelbhanvadiya/Documents/projects/Oxiro/.archify/architecture-oxiro-system-20261006-222816/candidate.json",
-  "output": "/Users/neelbhanvadiya/Documents/projects/Oxiro/.archify/architecture-oxiro-system-20261006-222816/architecture-oxiro-system.html",
+  "input": "./.archify/architecture-oxiro-system-20261006-222816/candidate.json",
+  "output": "./.archify/architecture-oxiro-system-20261006-222816/architecture-oxiro-system.html",
   "specification": {
     "sha256": "5911f56f63f92e67d5610679cc098ccebf402c2d4a958b1e80438d1b3856cb33",
     "bytes": 9281
