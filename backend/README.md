@@ -50,18 +50,18 @@ npm install
 ```
 
 ### 3. Configure Environment Variables
-Copy `.env.example` to `.env`:
+Copy `.env.example` to `.env` (run this from the `backend` directory):
 
 ```bash
 cp .env.example .env
 ```
 
-Required keys:
+The example file includes the local settings below. Generate unique values for the JWT, encryption, and webhook secrets; do not use sample or production credentials:
 - `PORT=5001`
 - `NODE_ENV=development`
-- `FRONTEND_URL=http://localhost:5173`
-- `MONGODB_URI=mongodb://localhost:27017/oxiro?replicaSet=rs0`
-- `REDIS_URL=redis://localhost:6379`
+- `FRONTEND_URL=http://localhost:3000`
+- `MONGODB_URI=mongodb://127.0.0.1:27017/oxiro?replicaSet=rs0`
+- `REDIS_HOST=127.0.0.1` and `REDIS_PORT=6379` (or optionally `REDIS_URL=redis://127.0.0.1:6379`)
 - `JWT_SECRET=your_jwt_secret_min_32_characters`
 - `CREDENTIAL_ENCRYPTION_KEY=64_character_hex_key`
 - `WHATSAPP_WEBHOOK_VERIFY_TOKEN=your_verify_token`
