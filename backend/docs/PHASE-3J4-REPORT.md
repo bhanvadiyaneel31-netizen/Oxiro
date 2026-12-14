@@ -3,7 +3,7 @@
 **Date:** October 15, 2026  
 **Auditor / Remediation Author:** Antigravity Agentic Security & Reliability Engineering  
 **Scope:** Phase 3J.3 Audit Remediation (`InboundLedgerService`, `WhatsAppWebhookProcessor`, `WhatsAppStatusProcessor`, Index Provisioning, ACID Transactions)  
-**Workspace:** `/Users/neelbhanvadiya/Documents/projects/Oxiro`  
+**Workspace:** `.`  
 **Verdict:** **PASS**
 
 ---
