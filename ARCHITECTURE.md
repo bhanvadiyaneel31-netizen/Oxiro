@@ -1,9 +1,9 @@
 # Oxiro WhatsApp SaaS — System Architecture & Implementation Reference
 
 **Document Version**: 2.0.0  
-**Last Updated**: October 18, 2026  
-**Architecture Spec (Archify)**: [.archify/architecture-oxiro-system-20261006-222816/candidate.json](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/.archify/architecture-oxiro-system-20261006-222816/candidate.json)  
-**Interactive Visual Diagram**: [.archify/architecture-oxiro-system-20261006-222816/architecture-oxiro-system.html](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/.archify/architecture-oxiro-system-20261006-222816/architecture-oxiro-system.html)  
+**Last Updated**: December 14, 2026  
+**Architecture Spec (Archify)**: local Archify specification (not included in the public repository)  
+**Interactive Visual Diagram**: local Archify diagram (not included in the public repository)  
 
 ---
 
@@ -137,8 +137,8 @@ Archify runs via the Node.js runner located at `~/.agents/skills/archify/bin/arc
 - **Integrity Checks**: `node ~/.agents/skills/archify/bin/archify.mjs check <output.html>` and `browser-check <output.html>`
 
 ### Diagram Artifacts & Git Provenance
-- Specification: [.archify/architecture-oxiro-system-20261006-222816/candidate.json](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/.archify/architecture-oxiro-system-20261006-222816/candidate.json)
-- Standalone HTML Artifact: [.archify/architecture-oxiro-system-20261006-222816/architecture-oxiro-system.html](file:///Users/neelbhanvadiya/Documents/projects/Oxiro/.archify/architecture-oxiro-system-20261006-222816/architecture-oxiro-system.html)
+- Specification: local Archify specification (not included in the public repository)
+- Standalone HTML Artifact: local Archify diagram (not included in the public repository)
 - Provenance Receipts: `architecture-oxiro-system.delivery.json`, `architecture-oxiro-system.finalize.json`, `architecture-oxiro-system.finalize-summary.json`, and `architecture-oxiro-system.browser-check.json`.
 - **Git Provenance Distinction**: The pinned revision `05ac4f8189ced1c7d779dc2d0f07a7bac5c6240c` is the committed Git base used by Archify for source verification. The documented system additionally encompasses active uncommitted working-tree application changes (`Responses & Follow-ups`, `Auto Replies & Keyword Triggers`, `Campaign Reconciliation`, and `Compliance routes`).
 
