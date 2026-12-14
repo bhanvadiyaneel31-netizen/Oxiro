@@ -324,7 +324,9 @@ JWT_SECRET=
 # Generate a fresh 32-byte encryption key:
 # node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 CREDENTIAL_ENCRYPTION_KEY=
-WHATSAPP_WEBHOOK_VERIFY_TOKEN=development_verify_token
+# Generate a unique webhook verification token (keep it private):
+# node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+WHATSAPP_WEBHOOK_VERIFY_TOKEN=
 META_APP_ID=
 META_APP_SECRET=
 ```
