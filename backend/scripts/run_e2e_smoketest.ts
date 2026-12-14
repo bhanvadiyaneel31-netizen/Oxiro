@@ -22,6 +22,7 @@ process.env.NODE_ENV = 'test';
 process.env.WHATSAPP_MOCK_OUTBOUND = 'true';
 
 import http from 'http';
+import { randomBytes } from 'crypto';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 
 interface StepResult {
@@ -123,7 +124,7 @@ async function runSmokeTests() {
   let targetBackendPort = 5001;
 
   const testEmail = process.env.SMOKE_TEST_EMAIL || (isIsolatedMode ? 'smoke-test@oxiro.test' : undefined);
-  const testPassword = process.env.SMOKE_TEST_PASSWORD || (isIsolatedMode ? 'SmokeTest_2026_Secure!' : undefined);
+  const testPassword = process.env.SMOKE_TEST_PASSWORD || (isIsolatedMode ? randomBytes(24).toString('base64url') : undefined);
   const testTenantSlug = process.env.SMOKE_TEST_TENANT_SLUG || (isIsolatedMode ? 'smoke-test-workspace' : undefined);
 
   // Dynamic imports to ensure process.env.NODE_ENV = 'test' is set prior to module evaluation
@@ -172,10 +173,9 @@ async function runSmokeTests() {
     await verifyTransactionTopology();
     await ensureTemplateIndexes({ throwOnDisconnected: true, mode: 'validate', allowMissingCollection: true });
 
-    // Ensure encryption key is available for WhatsAppAccount credential encryption
+    // Use a fresh, process-local key for this isolated smoke-test run.
     process.env.CREDENTIAL_ENCRYPTION_KEY =
-      process.env.CREDENTIAL_ENCRYPTION_KEY ||
-      'EAA_TEST_TOKEN_REDACTED';
+      process.env.CREDENTIAL_ENCRYPTION_KEY || randomBytes(32).toString('hex');
 
     // Provision isolated test workspace and entities
     console.log('👤 Provisioning dedicated test identity and workspace...');
