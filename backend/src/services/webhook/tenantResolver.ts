@@ -57,7 +57,10 @@ export class TenantResolverService {
       return null;
     }
 
-    if (matchingNumbers.length === 1 && matchingNumbers[0].isActive) {
+    if (
+      matchingNumbers.length === 1 &&
+      ['ACTIVE', 'CONNECTED'].includes(matchingNumbers[0].status)
+    ) {
       const registeredNumber = matchingNumbers[0];
       return {
         tenantId: registeredNumber.tenantId,
@@ -68,9 +71,12 @@ export class TenantResolverService {
 
     // 2. Strict Production Guard: Reject unknown phone_number_ids in production
     // Development auto-provisioning is strictly disabled unless explicitly in development mode
+    // Never allow the development fallback in production, even if this
+    // service is invoked without the application-level environment validator.
     const isDevelopment =
       process.env.NODE_ENV === 'development' ||
-      process.env.ENABLE_DEV_TENANT_PROVISIONING === 'true';
+      (process.env.NODE_ENV !== 'production' &&
+        process.env.ENABLE_DEV_TENANT_PROVISIONING === 'true');
 
     if (!isDevelopment) {
       logger.warn(
