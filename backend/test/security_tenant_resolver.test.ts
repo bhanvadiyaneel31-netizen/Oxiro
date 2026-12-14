@@ -92,6 +92,7 @@ test('Tenant Resolver Security and Provisioning Restrictions', async (t) => {
     delete process.env.NODE_ENV;
     delete process.env.ENABLE_DEV_TENANT_PROVISIONING;
 
+    (WhatsAppNumber as any).find = async () => [];
     (WhatsAppNumber as any).findOne = async () => null;
 
     let tenantCreated = false;
@@ -116,6 +117,7 @@ test('Tenant Resolver Security and Provisioning Restrictions', async (t) => {
     const devAccountId = new Types.ObjectId();
     const devNumberId = new Types.ObjectId();
 
+    (WhatsAppNumber as any).find = async () => [];
     (WhatsAppNumber as any).findOne = async () => null;
     (Tenant as any).findOne = async () => null;
     (Tenant as any).create = async () => ({ _id: devTenantId, slug: 'dev-tenant' });
