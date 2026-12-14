@@ -85,4 +85,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the proposed contribution workflow.
 
 ## License
 
-A license has not yet been added. Until the project owner adds an explicit license, no permission is granted to use, modify, or redistribute this code beyond rights provided by applicable law.
+Oxiro is licensed under the [MIT License](LICENSE). The license applies to this repository's project code; third-party components remain subject to their respective licenses.
