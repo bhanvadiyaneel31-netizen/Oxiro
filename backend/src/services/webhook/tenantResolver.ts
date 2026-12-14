@@ -57,7 +57,10 @@ export class TenantResolverService {
       return null;
     }
 
-    if (matchingNumbers.length === 1 && matchingNumbers[0].isActive) {
+    if (
+      matchingNumbers.length === 1 &&
+      ['ACTIVE', 'CONNECTED'].includes(matchingNumbers[0].status)
+    ) {
       const registeredNumber = matchingNumbers[0];
       return {
         tenantId: registeredNumber.tenantId,
