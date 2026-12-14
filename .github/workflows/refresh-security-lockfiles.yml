@@ -38,7 +38,7 @@ jobs:
         working-directory: frontend
         run: |
           npm install --package-lock-only --ignore-scripts
-          npm audit fix --package-lock-only --ignore-scripts
+          npm audit fix --package-lock-only --ignore-scripts || echo 'Some advisories require a separately reviewed major-version change.'
 
       - name: Commit lockfile updates
         run: |
