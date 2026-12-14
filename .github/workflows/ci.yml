@@ -50,7 +50,7 @@ jobs:
           NODE_ENV: test
 
   frontend:
-    name: Frontend build and tests
+    name: Frontend build, typecheck, and tests
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -67,12 +67,9 @@ jobs:
         run: npm ci
         working-directory: frontend
 
-      # Existing application/test files have known TS diagnostics. Keep this visible
-      # without preventing the independent production bundle and runtime tests.
-      - name: Frontend TypeScript diagnostics (non-blocking)
+      - name: Type-check frontend
         run: npm run typecheck
         working-directory: frontend
-        continue-on-error: true
 
       - name: Build frontend bundle
         run: npx vite build
