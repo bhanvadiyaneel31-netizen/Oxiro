@@ -29,7 +29,7 @@
     "saas"
   ],
   "author": "",
-  "license": "ISC",
+  "license": "MIT",
   "dependencies": {
     "bullmq": "^6.3.11",
     "cors": "^2.8.5",
