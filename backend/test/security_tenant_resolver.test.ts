@@ -19,6 +19,7 @@ test('Tenant Resolver Security and Provisioning Restrictions', async (t) => {
   const originalDevFlag = process.env.ENABLE_DEV_TENANT_PROVISIONING;
 
   // Stubs for models
+  const originalFind = WhatsAppNumber.find;
   const originalFindOne = WhatsAppNumber.findOne;
   const originalTenantFindOne = Tenant.findOne;
   const originalTenantCreate = Tenant.create;
@@ -29,6 +30,7 @@ test('Tenant Resolver Security and Provisioning Restrictions', async (t) => {
   t.afterEach(() => {
     process.env.NODE_ENV = originalNodeEnv;
     process.env.ENABLE_DEV_TENANT_PROVISIONING = originalDevFlag;
+    WhatsAppNumber.find = originalFind;
     WhatsAppNumber.findOne = originalFindOne;
     Tenant.findOne = originalTenantFindOne;
     Tenant.create = originalTenantCreate;
@@ -42,15 +44,16 @@ test('Tenant Resolver Security and Provisioning Restrictions', async (t) => {
     const mockNumberId = new Types.ObjectId();
     const mockAccountId = new Types.ObjectId();
 
-    (WhatsAppNumber as any).findOne = async (query: any) => {
+    (WhatsAppNumber as any).find = async (query: any) => {
       if (query.phoneNumberId === '100123456789') {
-        return {
+        return [{
           _id: mockNumberId,
           tenantId: mockTenantId,
           whatsappAccountId: mockAccountId,
-        };
+          status: 'ACTIVE',
+        }];
       }
-      return null;
+      return [];
     };
 
     const result = await service.resolveByPhoneNumberId({
@@ -68,6 +71,9 @@ test('Tenant Resolver Security and Provisioning Restrictions', async (t) => {
     delete process.env.ENABLE_DEV_TENANT_PROVISIONING;
 
     // WhatsAppNumber not found
+    (WhatsAppNumber as any).find = async () => [];
+    (WhatsAppNumber as any).find = async () => [];
+    (WhatsAppNumber as any).find = async () => [];
     (WhatsAppNumber as any).findOne = async () => null;
 
     let tenantCreated = false;
