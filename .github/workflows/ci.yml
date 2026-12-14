@@ -67,8 +67,13 @@ jobs:
         run: npm ci
         working-directory: frontend
 
-      # The existing frontend typecheck currently reports pre-existing diagnostics;
-      # keep bundling and runtime tests independently visible in CI.
+      # Existing application/test files have known TS diagnostics. Keep this visible
+      # without preventing the independent production bundle and runtime tests.
+      - name: Frontend TypeScript diagnostics (non-blocking)
+        run: npm run typecheck
+        working-directory: frontend
+        continue-on-error: true
+
       - name: Build frontend bundle
         run: npx vite build
         working-directory: frontend
