@@ -318,8 +318,12 @@ NODE_ENV=development
 FRONTEND_URL=http://localhost:5173
 MONGODB_URI=mongodb://localhost:27017/oxiro?replicaSet=rs0
 REDIS_URL=redis://localhost:6379
-JWT_SECRET=development_jwt_secret_min_32_characters_long
-CREDENTIAL_ENCRYPTION_KEY=REPLACE_WITH_A_RANDOM_32_CHAR_HEX_KEYREPLACE_WITH_A_RANDOM_32_CHAR_HEX_KEY
+# Generate a unique JWT secret:
+# node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"
+JWT_SECRET=
+# Generate a fresh 32-byte encryption key:
+# node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+CREDENTIAL_ENCRYPTION_KEY=
 WHATSAPP_WEBHOOK_VERIFY_TOKEN=development_verify_token
 META_APP_ID=
 META_APP_SECRET=
