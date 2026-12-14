@@ -1,0 +1,53 @@
+name: Refresh security dependency lockfiles
+
+on:
+  push:
+    branches:
+      - chore/oss-readiness-remediation
+
+permissions:
+  contents: write
+
+jobs:
+  refresh-lockfiles:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out remediation branch
+        uses: actions/checkout@v4
+        with:
+          ref: chore/oss-readiness-remediation
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+
+      - name: Refresh backend lockfile
+        working-directory: backend
+        run: |
+          npm install --package-lock-only --ignore-scripts
+          npm audit fix --package-lock-only --ignore-scripts
+
+      - name: Refresh frontend lockfile
+        working-directory: frontend
+        run: |
+          npm install --package-lock-only --ignore-scripts
+          npm audit fix --package-lock-only --ignore-scripts
+
+      - name: Commit lockfile updates
+        run: |
+          if git diff --quiet -- backend/package-lock.json frontend/package-lock.json; then
+            echo "No lockfile changes to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add backend/package-lock.json frontend/package-lock.json
+          git commit -m "deps: refresh security lockfiles [skip ci]"
+          git push origin HEAD:chore/oss-readiness-remediation
