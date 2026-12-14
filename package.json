@@ -13,5 +13,6 @@
   },
   "dependencies": {
     "mongoose": "^9.10.4"
-  }
+  },
+  "license": "MIT"
 }
