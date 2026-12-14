@@ -35,7 +35,7 @@ jobs:
       - name: Report backend dependency audit
         run: |
           npm audit --json > npm-audit.json || true
-          node -e 'const a=require("./npm-audit.json"); for (const [name,v] of Object.entries(a.vulnerabilities||{})) console.log(`${v.severity.toUpperCase()} ${name}: direct=${v.isDirect}, range=${v.range}, fix=${JSON.stringify(v.fixAvailable)}`); console.log(`Backend audit totals: ${JSON.stringify(a.metadata?.vulnerabilities||{})}`)'
+          node -e 'const a=require("./npm-audit.json"); for (const [name,v] of Object.entries(a.vulnerabilities||{})) { console.log(`${v.severity.toUpperCase()} ${name}: direct=${v.isDirect}, range=${v.range}, fix=${JSON.stringify(v.fixAvailable)}`); for (const x of v.via||[]) if (typeof x === "object") console.log(`  advisory: ${x.title} | ${x.url} | range=${x.range}`); } console.log(`Backend audit totals: ${JSON.stringify(a.metadata?.vulnerabilities||{})}`)'
         working-directory: backend
 
       - name: Build backend
@@ -76,7 +76,7 @@ jobs:
       - name: Report frontend dependency audit
         run: |
           npm audit --json > npm-audit.json || true
-          node -e 'const a=require("./npm-audit.json"); for (const [name,v] of Object.entries(a.vulnerabilities||{})) console.log(`${v.severity.toUpperCase()} ${name}: direct=${v.isDirect}, range=${v.range}, fix=${JSON.stringify(v.fixAvailable)}`); console.log(`Frontend audit totals: ${JSON.stringify(a.metadata?.vulnerabilities||{})}`)'
+          node -e 'const a=require("./npm-audit.json"); for (const [name,v] of Object.entries(a.vulnerabilities||{})) { console.log(`${v.severity.toUpperCase()} ${name}: direct=${v.isDirect}, range=${v.range}, fix=${JSON.stringify(v.fixAvailable)}`); for (const x of v.via||[]) if (typeof x === "object") console.log(`  advisory: ${x.title} | ${x.url} | range=${x.range}`); } console.log(`Frontend audit totals: ${JSON.stringify(a.metadata?.vulnerabilities||{})}`)'
         working-directory: frontend
 
       - name: Type-check frontend
